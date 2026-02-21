@@ -1,123 +1,111 @@
 import json
-import math
 import os
+import time
 
 import pandas as pd
+import psycopg2
+import requests
 from dotenv import load_dotenv
-from sqlalchemy import create_engine, text
+from psycopg2.extras import execute_values
 
-# 1. Ładowanie zmiennych z .env
 load_dotenv()
+
 DB_USER = os.getenv("DB_USER")
 DB_PASS = os.getenv("DB_PASS")
 DB_NAME = os.getenv("DB_NAME")
-DB_HOST = os.getenv("DB_HOST")
-DB_PORT = os.getenv("DB_PORT")
+DB_HOST = os.getenv("DB_HOST", "127.0.0.1")
+DB_PORT = os.getenv("DB_PORT", "5432")
 
-# 2. Połączenie z bazą PostgreSQL
-DATABASE_URI = f"postgresql://{DB_USER}:{DB_PASS}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
-engine = create_engine(DATABASE_URI)
+API_KEY = os.getenv("AI_GATEWAY_KEY")
+AI_URL = "https://ai-gateway.ugotit.pl/openai/deployments/text-embedding-3-small/embeddings?api-version=2024-02-15-preview"
+HEADERS = {"api-key": API_KEY, "Content-Type": "application/json"}
 
-# 3. Definicja stałych kolumn
-CORE_COLUMNS = [
-    "_sku",
-    "_template",
-    "_categories",
-    "producent",
-    "nazwa_producent",
-    "kod_producenta",
-    "marka",
-    "cena_katalogowa",
-    "ean",
-    "jednostka_miary",
-    "waga_jednostkowa",
-    "nazwa_wyswietlana_sklep_b2b",
-    "zastosowanie",
-    "opis_produktu_producent",
-]
+AWS_KEY = os.getenv("AWS_ACCESS_KEY_ID")
+AWS_SECRET = os.getenv("AWS_SECRET_ACCESS_KEY")
+S3_BUCKET = os.getenv("S3_BUCKET")
+FILE_KEY = os.getenv("CSV_FILE_KEY")
 
 
-def clean_value(val):
-    if pd.isna(val) or val == "nan":
-        return None
-    return val
+def process_and_vectorize():
+    s3_uri = f"s3://{S3_BUCKET}/{FILE_KEY}"
+    print(f"Pobieranie danych z S3: {s3_uri}")
 
-
-def process_chunk(chunk, engine):
-    records = []
-
-    for _, row in chunk.iterrows():
-        # Pobieranie danych stałych
-        core_data = {col: clean_value(row.get(col)) for col in CORE_COLUMNS}
-
-        # Pakowanie pozostałych (niepustych) parametrów do struktury JSONB
-        attributes = {}
-        for col in chunk.columns:
-            if col not in CORE_COLUMNS:
-                val = clean_value(row.get(col))
-                if val is not None:
-                    attributes[col] = val
-
-        core_data["attributes"] = json.dumps(attributes)
-        records.append(core_data)
-
-    # Zapis do Dataframe i wysłanie do bazy SQL
-    df_records = pd.DataFrame(records)
-
-    # Zmiana nazw kolumn na czystsze pod SQL
-    df_records.rename(
-        columns={"_sku": "sku", "_template": "template", "_categories": "categories"},
-        inplace=True,
+    df = pd.read_csv(
+        s3_uri,
+        sep=";",
+        nrows=1000,
+        low_memory=False,
+        storage_options={"key": AWS_KEY, "secret": AWS_SECRET},
     )
+    print(f"Wczytano {len(df)} wierszy. Rozpoczynam wektoryzację...")
 
-    df_records.to_sql(
-        "products",
-        engine,
-        if_exists="append",
-        index=False,
-        method="multi",
-        chunksize=500,
+    conn = psycopg2.connect(
+        dbname=DB_NAME, user=DB_USER, password=DB_PASS, host=DB_HOST, port=DB_PORT
     )
-    print(f"Załadowano paczkę {len(df_records)} produktów do bazy.")
+    cur = conn.cursor()
 
+    batch_size = 50
+    for i in range(0, len(df), batch_size):
+        batch = df.iloc[i : i + batch_size]
+        texts_to_embed = []
+        records_to_insert = []
 
-def init_db():
-    # Tworzenie tabeli, jeśli nie istnieje, z odpowiednimi typami (JSONB)
-    with engine.connect() as conn:
-        conn.execute(text("DROP TABLE IF EXISTS products;"))
-        conn.execute(
-            text("""
-            CREATE TABLE products (
-                sku VARCHAR(100) PRIMARY KEY,
-                template VARCHAR(255),
-                categories TEXT,
-                producent VARCHAR(255),
-                nazwa_producent TEXT,
-                kod_producenta VARCHAR(255),
-                marka VARCHAR(255),
-                cena_katalogowa NUMERIC(10, 2),
-                ean VARCHAR(255),
-                jednostka_miary VARCHAR(50),
-                waga_jednostkowa NUMERIC(10, 2),
-                nazwa_wyswietlana_sklep_b2b TEXT,
-                zastosowanie TEXT,
-                opis_produktu_producent TEXT,
-                attributes JSONB
-            );
-            CREATE INDEX idx_products_attributes ON products USING GIN (attributes);
-        """)
+        for _, row in batch.iterrows():
+            sku = str(row.get("_sku", ""))
+            nazwa = str(row.get("nazwa_wyswietlana_sklep_b2b", ""))
+            opis = str(row.get("opis_produktu_producent", ""))
+            cena = row.get("cena_katalogowa", 0.0)
+
+            attrs = {}
+            for col in batch.columns:
+                if col not in [
+                    "_sku",
+                    "nazwa_wyswietlana_sklep_b2b",
+                    "opis_produktu_producent",
+                    "cena_katalogowa",
+                ]:
+                    val = row.get(col)
+                    if pd.notna(val):
+                        attrs[col] = val
+
+            text_for_ai = f"Nazwa: {nazwa}. Opis: {opis}. Parametry: {json.dumps(attrs, ensure_ascii=False)}"
+            texts_to_embed.append(text_for_ai[:4000])
+            records_to_insert.append((sku, nazwa, opis, cena, json.dumps(attrs)))
+
+        response = requests.post(
+            AI_URL, headers=HEADERS, json={"input": texts_to_embed}
         )
-        conn.commit()
-    print("Baza zainicjalizowana. Indexy GIN dla JSONB są gotowe.")
+
+        if response.status_code == 200:
+            data = response.json()
+            embeddings = [item["embedding"] for item in data["data"]]
+            final_records = [
+                (*rec, embeddings[idx]) for idx, rec in enumerate(records_to_insert)
+            ]
+
+            insert_query = """
+                INSERT INTO products (sku, nazwa_wyswietlana_sklep_b2b, opis_produktu_producent, cena_katalogowa, attributes, embedding)
+                VALUES %s
+                ON CONFLICT (sku) DO UPDATE SET
+                    nazwa_wyswietlana_sklep_b2b = EXCLUDED.nazwa_wyswietlana_sklep_b2b,
+                    opis_produktu_producent = EXCLUDED.opis_produktu_producent,
+                    cena_katalogowa = EXCLUDED.cena_katalogowa,
+                    attributes = EXCLUDED.attributes,
+                    embedding = EXCLUDED.embedding;
+            """
+            execute_values(cur, insert_query, final_records)
+            conn.commit()
+            print(f"Zapisano paczkę od {i} do {i + len(batch)}")
+        else:
+            print(f"Błąd API Gateway: {response.text}")
+
+        # Ominięcie limitu 30 zapytań na minutę
+        time.sleep(2.1)
+
+    cur.close()
+    conn.close()
+    print("Zakończono import z S3 i wektoryzację do bazy!")
 
 
 if __name__ == "__main__":
-    init_db()
-
-    print("Rozpoczynam przetwarzanie pliku CSV w paczkach...")
-    # Czytanie dużego pliku po 5000 wierszy
-    chunk_size = 5000
-    for chunk in pd.read_csv("dane.csv", chunksize=chunk_size, low_memory=False):
-        process_chunk(chunk, engine)
-
-    print("Plik został zaimportowany")
+    process_and_vectorize()
