@@ -30,7 +30,7 @@ def process_and_vectorize():
     s3_uri = f"s3://{S3_BUCKET}/{FILE_KEY}"
     print(f"Pobieranie danych z S3: {s3_uri}")
 
-    # Wczytujemy CAŁY PLIK z S3, używając TABULACJI i pomijając ewentualne uszkodzone wiersze
+    # Wczytujemy CAŁY PLIK
     df = pd.read_csv(
         s3_uri,
         sep="\t",
@@ -39,7 +39,21 @@ def process_and_vectorize():
         storage_options={"key": AWS_KEY, "secret": AWS_SECRET},
     )
 
-    print(f"Wczytano {len(df)} wierszy. Rozpoczynam wektoryzację CAŁEJ BAZY...")
+    print(f"Wczytano {len(df)} wierszy. Oczyszczam duplikaty i puste SKU...")
+
+    # --- TARCZA OCHRONNA: DEDUPLIKACJA ---
+    if "_sku" in df.columns:
+        # Upewniamy się, że to tekst i obcinamy zbędne spacje
+        df["_sku"] = df["_sku"].astype(str).str.strip()
+        # Wyrzucamy wszystko, co nie ma SKU
+        df = df[~df["_sku"].isin(["", "nan", "None", "NaN"])]
+        # Wyrzucamy duplikaty (zostaje tylko ostatnie, najświeższe wystąpienie danego SKU)
+        df = df.drop_duplicates(subset=["_sku"], keep="last")
+
+    print(
+        f"Po oczyszczeniu zostało {len(df)} UNIKALNYCH wierszy. Rozpoczynam wektoryzację..."
+    )
+    # -------------------------------------
 
     conn = psycopg2.connect(
         dbname=DB_NAME, user=DB_USER, password=DB_PASS, host=DB_HOST, port=DB_PORT
@@ -59,12 +73,10 @@ def process_and_vectorize():
             opis = str(row.get("opis_produktu_producent", ""))
             cena = row.get("cena_katalogowa", 0.0)
 
-            # Pobieramy kluczowe dane do zbudowania mądrego zdania dla AI
             kategoria = str(row.get("_categories", "Brak kategorii"))
             kolor = str(row.get("kolor", "Brak informacji"))
 
             attrs = {}
-            # Pakujemy całą resztę parametrów do słownika, omijając te, które już wyciągnęliśmy
             for col in batch.columns:
                 if col not in [
                     "_sku",
@@ -78,20 +90,13 @@ def process_and_vectorize():
                     if pd.notna(val):
                         attrs[col] = val
 
-            # TWORZENIE INTELIGENTNEGO PROMPTU DLA MODELU WEKTOROWEGO
             text_for_ai = f"Kategoria: {kategoria}. Nazwa produktu: {nazwa}. Cena brutto: {cena} PLN. Kolor: {kolor}. Opis: {opis}. "
-
-            # Doklejamy resztę parametrów jako czytelny tekst, a nie format JSON
             parametry_tekst = ", ".join([f"{k}: {v}" for k, v in attrs.items()])
             text_for_ai += f"Pozostałe cechy: {parametry_tekst}"
 
-            # Ucinamy do 12000 znaków, żeby złapać wszystko, ale nie wywalić błędu tokenów OpenAI
             texts_to_embed.append(text_for_ai[:12000])
-
-            # Do bazy zapisujemy surowe dane
             records_to_insert.append((sku, nazwa, opis, cena, json.dumps(attrs)))
 
-        # Wysłanie paczki do modelu AI Gateway
         response = requests.post(
             AI_URL, headers=HEADERS, json={"input": texts_to_embed}
         )
@@ -120,7 +125,6 @@ def process_and_vectorize():
         else:
             print(f"Błąd API Gateway: {response.text}")
 
-        # Ominięcie limitu 30 zapytań na minutę w systemie ugotit.pl
         time.sleep(2.1)
 
     cur.close()
