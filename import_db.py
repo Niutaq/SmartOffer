@@ -10,41 +10,50 @@ from psycopg2.extras import execute_values
 # ==========================================
 # KONFIGURACJA ŚRODOWISKA I ZMIENNYCH
 # ==========================================
-# Wczytanie zmiennych z pliku .env
+# Wczytanie zmiennych z pliku .env (dokładnie takich, jakie podałeś)
 load_dotenv()
 
-# Rygorystyczne pobieranie z ENV - brak jakichkolwiek domyślnych wartości (fallbacków) w kodzie.
-DB_NAME = os.environ.get("DB_NAME")
+# Pobieranie zmiennych z ENV
 DB_USER = os.environ.get("DB_USER")
-DB_PASSWORD = os.environ.get("DB_PASS")
-DB_HOST = os.environ.get("DB_HOST")
+DB_PASS = os.environ.get("DB_PASS")
+DB_NAME = os.environ.get("DB_NAME")
 DB_PORT = os.environ.get("DB_PORT")
+DB_HOST = os.environ.get("DB_HOST")
+
 AI_GATEWAY_KEY = os.environ.get("AI_GATEWAY_KEY")
+
 S3_BUCKET = os.environ.get("S3_BUCKET")
+CSV_FILE_KEY = os.environ.get("CSV_FILE_KEY")
 
 # Weryfikacja (Fail-fast): Jeśli brakuje czegokolwiek, przerywamy działanie
 missing_envs = []
 for var_name, var_val in [
     ("DB_NAME", DB_NAME),
     ("DB_USER", DB_USER),
-    ("DB_PASSWORD", DB_PASSWORD),
+    ("DB_PASS", DB_PASS),
     ("DB_HOST", DB_HOST),
     ("DB_PORT", DB_PORT),
     ("AI_GATEWAY_KEY", AI_GATEWAY_KEY),
     ("S3_BUCKET", S3_BUCKET),
+    ("CSV_FILE_KEY", CSV_FILE_KEY),
+    ("AWS_ACCESS_KEY_ID", os.environ.get("AWS_ACCESS_KEY_ID")),
+    ("AWS_SECRET_ACCESS_KEY", os.environ.get("AWS_SECRET_ACCESS_KEY")),
 ]:
     if not var_val:
         missing_envs.append(var_name)
 
 if missing_envs:
     raise ValueError(
-        f"BŁĄD KRYTYCZNY: Brak następujących zmiennych środowiskowych w pliku .env: {', '.join(missing_envs)}"
+        f"BŁĄD KRYTYCZNY: Brak następujących zmiennych w pliku .env: {', '.join(missing_envs)}"
     )
+
+# Budowanie ścieżki S3
+S3_FILE_PATH = f"s3://{S3_BUCKET}/{CSV_FILE_KEY}"
 
 DB_CONFIG = {
     "dbname": DB_NAME,
     "user": DB_USER,
-    "password": DB_PASSWORD,
+    "password": DB_PASS,
     "host": DB_HOST,
     "port": DB_PORT,
 }
@@ -52,9 +61,9 @@ DB_CONFIG = {
 # Konfiguracja UGotIT AI Gateway
 UGOTIT_URL = "https://ai-gateway.ugotit.pl/openai/deployments/text-embedding-3-large/embeddings?api-version=2023-05-15"
 
-BATCH_SIZE_API = 500  # Wysyłamy po 500 produktów, limit to 8MB per request
-SLEEP_TIME_BETWEEN_REQUESTS = 2.5  # Odstęp dla limitu 30 req/min
-BATCH_SIZE_DB = 1000  # Paczkowanie insertów do bazy
+BATCH_SIZE_API = 500
+SLEEP_TIME_BETWEEN_REQUESTS = 2.5
+BATCH_SIZE_DB = 1000
 
 
 # ==========================================
@@ -88,10 +97,11 @@ def setup_database():
 # 2. POBIERANIE I CZYSZCZENIE DANYCH
 # ==========================================
 def load_and_clean_data():
-    print(f"Pobieranie i parsowanie danych z {S3_BUCKET}...")
+    print(f"Pobieranie i parsowanie danych z {S3_FILE_PATH}...")
 
+    # Pandas automatycznie użyje AWS_ACCESS_KEY_ID i AWS_SECRET_ACCESS_KEY z os.environ
     df = pd.read_csv(
-        S3_BUCKET,
+        S3_FILE_PATH,
         sep=";",
         quotechar='"',
         escapechar="\\",
@@ -103,7 +113,7 @@ def load_and_clean_data():
     print(f"Wczytano {len(df)} wierszy. Oczyszczam...")
 
     if "SKU" not in df.columns:
-        raise ValueError("Brak kolumny 'SKU' w pliku CSV! Sprawdź nagłówki w S3.")
+        raise ValueError("Brak kolumny 'SKU' w pliku CSV! Sprawdź nagłówki.")
 
     df = df.dropna(subset=["SKU"])
 
