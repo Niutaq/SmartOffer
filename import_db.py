@@ -1,136 +1,235 @@
-import json
+import math
 import os
 import time
 
 import pandas as pd
 import psycopg2
 import requests
-from dotenv import load_dotenv
 from psycopg2.extras import execute_values
 
-load_dotenv()
+# ==========================================
+# KONFIGURACJA ŚRODOWISKA I ZMIENNYCH
+# ==========================================
+S3_FILE_PATH = "s3://wegotit-smartoffer-data-2026/dane.csv"
 
-DB_USER = os.getenv("DB_USER")
-DB_PASS = os.getenv("DB_PASS")
-DB_NAME = os.getenv("DB_NAME")
-DB_HOST = os.getenv("DB_HOST", "127.0.0.1")
-DB_PORT = os.getenv("DB_PORT", "5432")
+# Konfiguracja Bazy Danych (zmień hasło na właściwe z Twojego .env)
+DB_CONFIG = {
+    "dbname": "wegotit_products",
+    "user": "wegotit_admin",
+    "password": "TWOJE_HASLO_DO_BAZY",  # <- ZMIEŃ TO
+    "host": "localhost",  # Zakładam, że skrypt uruchamiasz z EC2 gdzie stoi kontener DB
+    "port": "5432",
+}
 
-API_KEY = os.getenv("AI_GATEWAY_KEY")
-AI_URL = "https://ai-gateway.ugotit.pl/openai/deployments/text-embedding-3-small/embeddings?api-version=2024-02-15-preview"
-HEADERS = {"api-key": API_KEY, "Content-Type": "application/json"}
+# Konfiguracja UGotIT AI Gateway
+# Gateway limit: 30 req/min. Payload max: 8 MB.
+UGOTIT_API_KEY = os.getenv("UGOTIT_API_KEY", "WSTAW_TUTAJ_KLUCZ_API_LUB_CZYTAJ_Z_ENV")
+UGOTIT_URL = "https://ai-gateway.ugotit.pl/openai/deployments/text-embedding-3-large/embeddings?api-version=2023-05-15"
 
-AWS_KEY = os.getenv("AWS_ACCESS_KEY_ID")
-AWS_SECRET = os.getenv("AWS_SECRET_ACCESS_KEY")
-S3_BUCKET = os.getenv("S3_BUCKET")
-FILE_KEY = os.getenv("CSV_FILE_KEY")
+BATCH_SIZE_API = 500  # Wysyłamy po 500 produktów w 1 requeście, aby nie zabić API
+SLEEP_TIME_BETWEEN_REQUESTS = (
+    2.5  # Sekundy przerwy, co daje max ~24 requesty/minutę (zapas do limitu 30)
+)
+BATCH_SIZE_DB = 1000  # Zapis do bazy paczkami po 1000
 
 
-def process_and_vectorize():
-    s3_uri = f"s3://{S3_BUCKET}/{FILE_KEY}"
-    print(f"Pobieranie danych z S3: {s3_uri}")
-
-    # Wczytujemy CAŁY PLIK
-    df = pd.read_csv(
-        s3_uri,
-        sep="\t",
-        low_memory=False,
-        on_bad_lines="skip",
-        storage_options={"key": AWS_KEY, "secret": AWS_SECRET},
-    )
-
-    print(f"Wczytano {len(df)} wierszy. Oczyszczam duplikaty i puste SKU...")
-
-    # --- TARCZA OCHRONNA: DEDUPLIKACJA ---
-    if "_sku" in df.columns:
-        # Upewniamy się, że to tekst i obcinamy zbędne spacje
-        df["_sku"] = df["_sku"].astype(str).str.strip()
-        # Wyrzucamy wszystko, co nie ma SKU
-        df = df[~df["_sku"].isin(["", "nan", "None", "NaN"])]
-        # Wyrzucamy duplikaty (zostaje tylko ostatnie, najświeższe wystąpienie danego SKU)
-        df = df.drop_duplicates(subset=["_sku"], keep="last")
-
-    print(
-        f"Po oczyszczeniu zostało {len(df)} UNIKALNYCH wierszy. Rozpoczynam wektoryzację..."
-    )
-    # -------------------------------------
-
-    conn = psycopg2.connect(
-        dbname=DB_NAME, user=DB_USER, password=DB_PASS, host=DB_HOST, port=DB_PORT
-    )
+# ==========================================
+# 1. PRZYGOTOWANIE BAZY DANYCH (PGVECTOR)
+# ==========================================
+def setup_database():
+    print("Inicjalizacja bazy danych i pgvector...")
+    conn = psycopg2.connect(**DB_CONFIG)
     cur = conn.cursor()
 
-    batch_size = 50
+    # Instalacja rozszerzenia dla wektorów
+    cur.execute("CREATE EXTENSION IF NOT EXISTS vector;")
 
-    for i in range(0, len(df), batch_size):
-        batch = df.iloc[i : i + batch_size]
-        texts_to_embed = []
-        records_to_insert = []
+    # Tworzenie tabeli docelowej (Dostosuj kolumny, jeśli Twoje CSV ma inne!)
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS products (
+            sku VARCHAR(100) PRIMARY KEY,
+            nazwa TEXT,
+            kategoria TEXT,
+            opis TEXT,
+            cena NUMERIC(10,2),
+            parametry_techniczne TEXT,
+            embedding VECTOR(3072) -- text-embedding-3-large ma wymiar 3072
+        );
+    """)
+    conn.commit()
+    cur.close()
+    conn.close()
+    print("Baza gotowa.")
 
-        for _, row in batch.iterrows():
-            sku = str(row.get("_sku", ""))
-            nazwa = str(row.get("nazwa_wyswietlana_sklep_b2b", ""))
-            opis = str(row.get("opis_produktu_producent", ""))
-            cena = row.get("cena_katalogowa", 0.0)
 
-            kategoria = str(row.get("_categories", "Brak kategorii"))
-            kolor = str(row.get("kolor", "Brak informacji"))
+# ==========================================
+# 2. POBIERANIE I CZYSZCZENIE DANYCH (PANDAS)
+# ==========================================
+def load_and_clean_data():
+    print(f"Pobieranie i parsowanie danych z {S3_FILE_PATH}...")
 
-            attrs = {}
-            for col in batch.columns:
-                if col not in [
-                    "_sku",
-                    "nazwa_wyswietlana_sklep_b2b",
-                    "opis_produktu_producent",
-                    "cena_katalogowa",
-                    "_categories",
-                    "kolor",
-                ]:
-                    val = row.get(col)
-                    if pd.notna(val):
-                        attrs[col] = val
+    # Pandas z s3fs pobierze to w locie.
+    # Uwaga: Upewnij się, że masz zainstalowane biblioteki: pip install pandas s3fs
+    df = pd.read_csv(
+        S3_FILE_PATH,
+        sep=";",  # Często polskie CSV używają średnika
+        quotechar='"',  # Poprawne radzenie sobie ze znakami nowej linii w opisach
+        escapechar="\\",
+        lineterminator="\n",
+        on_bad_lines="skip",
+        dtype=str,  # Wczytujemy wszystko jako tekst, aby uniknąć błędów typowania
+    )
 
-            text_for_ai = f"Kategoria: {kategoria}. Nazwa produktu: {nazwa}. Cena brutto: {cena} PLN. Kolor: {kolor}. Opis: {opis}. "
-            parametry_tekst = ", ".join([f"{k}: {v}" for k, v in attrs.items()])
-            text_for_ai += f"Pozostałe cechy: {parametry_tekst}"
+    print(f"Wczytano {len(df)} wierszy. Oczyszczam...")
 
-            texts_to_embed.append(text_for_ai[:12000])
-            records_to_insert.append((sku, nazwa, opis, cena, json.dumps(attrs)))
+    # Weryfikacja klucza głównego (Założyłem, że kolumna nazywa się 'SKU' - zmień jeśli trzeba)
+    if "SKU" not in df.columns:
+        raise ValueError("Brak kolumny 'SKU' w pliku CSV! Zmień nazwę w kodzie.")
 
-        response = requests.post(
-            AI_URL, headers=HEADERS, json={"input": texts_to_embed}
-        )
+    # Usuń wiersze bez SKU
+    df = df.dropna(subset=["SKU"])
+
+    # ROZWIĄZANIE BLOCKERA: Deduplikacja po unikalnym identyfikatorze, a nie po całym wierszu
+    df.drop_duplicates(subset=["SKU"], keep="last", inplace=True)
+
+    print(f"Po oczyszczeniu zostało {len(df)} unikalnych produktów.")
+    return df
+
+
+# ==========================================
+# 3. WEKTORYZACJA (AI GATEWAY) Z LIMITAMI
+# ==========================================
+def get_embeddings_batch(texts_batch):
+    headers = {"api-key": UGOTIT_API_KEY, "Content-Type": "application/json"}
+    payload = {"input": texts_batch}
+
+    max_retries = 3
+    for attempt in range(max_retries):
+        response = requests.post(UGOTIT_URL, headers=headers, json=payload)
 
         if response.status_code == 200:
             data = response.json()
-            embeddings = [item["embedding"] for item in data["data"]]
-
-            final_records = [
-                (*rec, embeddings[idx]) for idx, rec in enumerate(records_to_insert)
+            # Wyciągamy wektory w odpowiedniej kolejności
+            embeddings = [
+                item["embedding"]
+                for item in sorted(data["data"], key=lambda x: x["index"])
             ]
-
-            insert_query = """
-                INSERT INTO products (sku, nazwa_wyswietlana_sklep_b2b, opis_produktu_producent, cena_katalogowa, attributes, embedding)
-                VALUES %s
-                ON CONFLICT (sku) DO UPDATE SET
-                    nazwa_wyswietlana_sklep_b2b = EXCLUDED.nazwa_wyswietlana_sklep_b2b,
-                    opis_produktu_producent = EXCLUDED.opis_produktu_producent,
-                    cena_katalogowa = EXCLUDED.cena_katalogowa,
-                    attributes = EXCLUDED.attributes,
-                    embedding = EXCLUDED.embedding;
-            """
-            execute_values(cur, insert_query, final_records)
-            conn.commit()
-            print(f"Zapisano paczkę od {i} do {i + len(batch)}")
+            return embeddings
+        elif response.status_code == 429:
+            wait_time = (attempt + 1) * 10
+            print(
+                f"Limit API (429)! Czekam {wait_time}s i ponawiam (próba {attempt + 1}/{max_retries})..."
+            )
+            time.sleep(wait_time)
         else:
-            print(f"Błąd API Gateway: {response.text}")
+            print(f"Błąd API: {response.status_code} - {response.text}")
+            response.raise_for_status()
 
-        time.sleep(2.1)
+    raise Exception("Nie udało się pobrać embeddingów po maksymalnej liczbie prób.")
+
+
+# ==========================================
+# 4. GŁÓWNY PIPELINE (ETL)
+# ==========================================
+def process_and_import():
+    setup_database()
+    df = load_and_clean_data()
+
+    # Tworzymy pełny tekst do wektoryzacji dla każdego produktu (kontekst dla RAG)
+    # Zmień nazwy kolumn poniżej na te, które faktycznie masz w CSV.
+    # Używamy fillna('') żeby nie skonkatenować słowa "nan".
+    df["text_to_embed"] = (
+        "Kategoria: "
+        + df.get("Kategoria", "")
+        + ". "
+        + "Nazwa: "
+        + df.get("Nazwa", "")
+        + ". "
+        + "Parametry: "
+        + df.get("Parametry", "")
+        + ". "
+        + "Opis: "
+        + df.get("Opis", "")
+    )
+
+    records_to_insert = []
+    total_products = len(df)
+
+    print(f"Rozpoczynam wektoryzację i zapis do bazy ({total_products} rekordów)...")
+
+    conn = psycopg2.connect(**DB_CONFIG)
+    cur = conn.cursor()
+
+    query = """
+        INSERT INTO products (sku, nazwa, kategoria, opis, cena, parametry_techniczne, embedding)
+        VALUES %s
+        ON CONFLICT (sku) DO UPDATE SET
+            nazwa = EXCLUDED.nazwa,
+            kategoria = EXCLUDED.kategoria,
+            opis = EXCLUDED.opis,
+            cena = EXCLUDED.cena,
+            parametry_techniczne = EXCLUDED.parametry_techniczne,
+            embedding = EXCLUDED.embedding;
+    """
+
+    # Iteracja po paczkach (batchach)
+    for i in range(0, total_products, BATCH_SIZE_API):
+        batch_df = df.iloc[i : i + BATCH_SIZE_API]
+        texts = batch_df["text_to_embed"].tolist()
+
+        print(f"Wektoryzacja paczki {i} - {i + len(texts)} z {total_products}...")
+
+        # Pobieranie wektorów z API (batch mode)
+        embeddings = get_embeddings_batch(texts)
+
+        # Oczekujemy, by nie przekroczyć limitu 30 req/min
+        time.sleep(SLEEP_TIME_BETWEEN_REQUESTS)
+
+        # Kompletowanie danych dla paczki do bazy
+        for idx, row in enumerate(batch_df.itertuples()):
+            # Pobranie czystej ceny bez waluty
+            cena_str = (
+                str(getattr(row, "Cena", "0"))
+                .replace(",", ".")
+                .replace(" zł", "")
+                .strip()
+            )
+            try:
+                cena_float = float(cena_str) if cena_str else 0.0
+            except ValueError:
+                cena_float = 0.0
+
+            records_to_insert.append(
+                (
+                    getattr(row, "SKU"),
+                    getattr(row, "Nazwa", ""),
+                    getattr(row, "Kategoria", ""),
+                    getattr(row, "Opis", ""),
+                    cena_float,
+                    getattr(row, "Parametry", ""),
+                    embeddings[idx],  # <- Tutaj ląduje nasz wektor!
+                )
+            )
+
+        # Zapis do bazy w mniejszych paczkach by uniknąć zapchania pamięci
+        if len(records_to_insert) >= BATCH_SIZE_DB:
+            print(f"Zapisywanie {len(records_to_insert)} rekordów do PostgreSQL...")
+            execute_values(cur, query, records_to_insert)
+            conn.commit()
+            records_to_insert = []  # Wyczyszczenie bufora
+
+    # Zapisz "resztkówki"
+    if records_to_insert:
+        print(
+            f"Zapisywanie ostatnich {len(records_to_insert)} rekordów do PostgreSQL..."
+        )
+        execute_values(cur, query, records_to_insert)
+        conn.commit()
 
     cur.close()
     conn.close()
-    print("Zakończono import z S3 i wektoryzację CAŁEJ bazy!")
+    print("✅ PROCES IMPORTU I WEKTORYZACJI ZAKOŃCZONY SUKCESEM!")
 
 
 if __name__ == "__main__":
-    process_and_vectorize()
+    process_and_import()
