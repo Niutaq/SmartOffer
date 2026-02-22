@@ -16,11 +16,11 @@ load_dotenv()
 # Rygorystyczne pobieranie z ENV - brak jakichkolwiek domyślnych wartości (fallbacków) w kodzie.
 DB_NAME = os.environ.get("DB_NAME")
 DB_USER = os.environ.get("DB_USER")
-DB_PASSWORD = os.environ.get("DB_PASSWORD")
+DB_PASSWORD = os.environ.get("DB_PASS")
 DB_HOST = os.environ.get("DB_HOST")
 DB_PORT = os.environ.get("DB_PORT")
-UGOTIT_API_KEY = os.environ.get("UGOTIT_API_KEY")
-S3_FILE_PATH = os.environ.get("S3_FILE_PATH")
+AI_GATEWAY_KEY = os.environ.get("AI_GATEWAY_KEY")
+S3_BUCKET = os.environ.get("S3_BUCKET")
 
 # Weryfikacja (Fail-fast): Jeśli brakuje czegokolwiek, przerywamy działanie
 missing_envs = []
@@ -30,8 +30,8 @@ for var_name, var_val in [
     ("DB_PASSWORD", DB_PASSWORD),
     ("DB_HOST", DB_HOST),
     ("DB_PORT", DB_PORT),
-    ("UGOTIT_API_KEY", UGOTIT_API_KEY),
-    ("S3_FILE_PATH", S3_FILE_PATH),
+    ("AI_GATEWAY_KEY", AI_GATEWAY_KEY),
+    ("S3_BUCKET", S3_BUCKET),
 ]:
     if not var_val:
         missing_envs.append(var_name)
@@ -88,10 +88,10 @@ def setup_database():
 # 2. POBIERANIE I CZYSZCZENIE DANYCH
 # ==========================================
 def load_and_clean_data():
-    print(f"Pobieranie i parsowanie danych z {S3_FILE_PATH}...")
+    print(f"Pobieranie i parsowanie danych z {S3_BUCKET}...")
 
     df = pd.read_csv(
-        S3_FILE_PATH,
+        S3_BUCKET,
         sep=";",
         quotechar='"',
         escapechar="\\",
@@ -118,7 +118,7 @@ def load_and_clean_data():
 # 3. WEKTORYZACJA Z LIMITAMI API
 # ==========================================
 def get_embeddings_batch(texts_batch):
-    headers = {"api-key": UGOTIT_API_KEY, "Content-Type": "application/json"}
+    headers = {"api-key": AI_GATEWAY_KEY, "Content-Type": "application/json"}
     payload = {"input": texts_batch}
 
     max_retries = 3
