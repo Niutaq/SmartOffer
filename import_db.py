@@ -30,14 +30,15 @@ def process_and_vectorize():
     s3_uri = f"s3://{S3_BUCKET}/{FILE_KEY}"
     print(f"Pobieranie danych z S3: {s3_uri}")
 
+    # Wczytujemy CAŁY PLIK z S3, brak limitu nrows
     df = pd.read_csv(
         s3_uri,
         sep=";",
-        nrows=1000,
         low_memory=False,
         storage_options={"key": AWS_KEY, "secret": AWS_SECRET},
     )
-    print(f"Wczytano {len(df)} wierszy. Rozpoczynam wektoryzację...")
+
+    print(f"Wczytano {len(df)} wierszy. Rozpoczynam wektoryzację CAŁEJ BAZY...")
 
     conn = psycopg2.connect(
         dbname=DB_NAME, user=DB_USER, password=DB_PASS, host=DB_HOST, port=DB_PORT
@@ -45,6 +46,7 @@ def process_and_vectorize():
     cur = conn.cursor()
 
     batch_size = 50
+
     for i in range(0, len(df), batch_size):
         batch = df.iloc[i : i + batch_size]
         texts_to_embed = []
@@ -56,22 +58,37 @@ def process_and_vectorize():
             opis = str(row.get("opis_produktu_producent", ""))
             cena = row.get("cena_katalogowa", 0.0)
 
+            # Pobieramy kluczowe dane do zbudowania mądrego zdania dla AI
+            kategoria = str(row.get("_categories", "Brak kategorii"))
+            kolor = str(row.get("kolor", "Brak informacji"))
+
             attrs = {}
+            # Pakujemy całą resztę parametrów do słownika, omijając te, które już wyciągnęliśmy
             for col in batch.columns:
                 if col not in [
                     "_sku",
                     "nazwa_wyswietlana_sklep_b2b",
                     "opis_produktu_producent",
                     "cena_katalogowa",
+                    "_categories",
+                    "kolor",
                 ]:
                     val = row.get(col)
                     if pd.notna(val):
                         attrs[col] = val
 
-            text_for_ai = f"Nazwa: {nazwa}. Opis: {opis}. Parametry: {json.dumps(attrs, ensure_ascii=False)}"
-            texts_to_embed.append(text_for_ai[:4000])
+            # TWORZENIE PROMPTU DLA MODELU WEKTOROWEGO
+            text_for_ai = f"Kategoria: {kategoria}. Nazwa produktu: {nazwa}. Cena brutto: {cena} PLN. Kolor: {kolor}. Opis: {opis}. "
+
+            parametry_tekst = ", ".join([f"{k}: {v}" for k, v in attrs.items()])
+            text_for_ai += f"Pozostałe cechy: {parametry_tekst}"
+
+            texts_to_embed.append(text_for_ai[:12000])
+
+            # Do bazy zapisujemy surowe dane
             records_to_insert.append((sku, nazwa, opis, cena, json.dumps(attrs)))
 
+        # Wysłanie paczki do modelu AI Gateway
         response = requests.post(
             AI_URL, headers=HEADERS, json={"input": texts_to_embed}
         )
@@ -79,6 +96,7 @@ def process_and_vectorize():
         if response.status_code == 200:
             data = response.json()
             embeddings = [item["embedding"] for item in data["data"]]
+
             final_records = [
                 (*rec, embeddings[idx]) for idx, rec in enumerate(records_to_insert)
             ]
@@ -99,12 +117,11 @@ def process_and_vectorize():
         else:
             print(f"Błąd API Gateway: {response.text}")
 
-        # Ominięcie limitu 30 zapytań na minutę
         time.sleep(2.1)
 
     cur.close()
     conn.close()
-    print("Zakończono import z S3 i wektoryzację do bazy!")
+    print("Zakończono import z S3 i wektoryzację CAŁEJ bazy!")
 
 
 if __name__ == "__main__":
