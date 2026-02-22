@@ -30,11 +30,12 @@ def process_and_vectorize():
     s3_uri = f"s3://{S3_BUCKET}/{FILE_KEY}"
     print(f"Pobieranie danych z S3: {s3_uri}")
 
-    # Wczytujemy CAŁY PLIK z S3, brak limitu nrows
+    # Wczytujemy CAŁY PLIK z S3, używając TABULACJI i pomijając ewentualne uszkodzone wiersze
     df = pd.read_csv(
         s3_uri,
-        sep=";",
+        sep="\t",
         low_memory=False,
+        on_bad_lines="skip",
         storage_options={"key": AWS_KEY, "secret": AWS_SECRET},
     )
 
@@ -77,12 +78,14 @@ def process_and_vectorize():
                     if pd.notna(val):
                         attrs[col] = val
 
-            # TWORZENIE PROMPTU DLA MODELU WEKTOROWEGO
+            # TWORZENIE INTELIGENTNEGO PROMPTU DLA MODELU WEKTOROWEGO
             text_for_ai = f"Kategoria: {kategoria}. Nazwa produktu: {nazwa}. Cena brutto: {cena} PLN. Kolor: {kolor}. Opis: {opis}. "
 
+            # Doklejamy resztę parametrów jako czytelny tekst, a nie format JSON
             parametry_tekst = ", ".join([f"{k}: {v}" for k, v in attrs.items()])
             text_for_ai += f"Pozostałe cechy: {parametry_tekst}"
 
+            # Ucinamy do 12000 znaków, żeby złapać wszystko, ale nie wywalić błędu tokenów OpenAI
             texts_to_embed.append(text_for_ai[:12000])
 
             # Do bazy zapisujemy surowe dane
@@ -117,6 +120,7 @@ def process_and_vectorize():
         else:
             print(f"Błąd API Gateway: {response.text}")
 
+        # Ominięcie limitu 30 zapytań na minutę w systemie ugotit.pl
         time.sleep(2.1)
 
     cur.close()
