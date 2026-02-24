@@ -1,3 +1,4 @@
+# Potrzebne biblioteki
 import os
 import time
 
@@ -7,9 +8,7 @@ import requests
 from dotenv import load_dotenv
 from psycopg2.extras import execute_values
 
-# ==========================================
-# KONFIGURACJA ŚRODOWISKA I ZMIENNYCH
-# ==========================================
+# Konfiguracja środowiska i zmiennych
 load_dotenv()
 
 DB_USER = os.environ.get("DB_USER")
@@ -57,9 +56,7 @@ SLEEP_TIME_BETWEEN_REQUESTS = 2.5
 BATCH_SIZE_DB = 1000
 
 
-# ==========================================
-# 1. PRZYGOTOWANIE BAZY DANYCH (PGVECTOR)
-# ==========================================
+# Przygotowanie bazy danych (PGVECTOR)
 def setup_database():
     print("Inicjalizacja bazy danych...")
     conn = psycopg2.connect(**DB_CONFIG)
@@ -82,13 +79,10 @@ def setup_database():
     print("Baza gotowa.")
 
 
-# ==========================================
-# 2. POBIERANIE I CZYSZCZENIE DANYCH
-# ==========================================
+# Pobieranie i czyszczenie danych
 def load_and_clean_data():
     print(f"Pobieranie danych z S3 ({S3_FILE_PATH})...")
 
-    # Zmiana separatora na przecinek zgodnie z Twoimi plikami
     df = pd.read_csv(
         S3_FILE_PATH,
         sep=",",
@@ -125,9 +119,7 @@ def clean_str(val):
     return str(val).strip()
 
 
-# ==========================================
-# 3. WEKTORYZACJA Z LIMITAMI API
-# ==========================================
+# Wektoryzacja z limitami API
 def get_embeddings_batch(texts_batch):
     headers = {"api-key": AI_GATEWAY_KEY, "Content-Type": "application/json"}
     max_retries = 3
@@ -151,9 +143,7 @@ def get_embeddings_batch(texts_batch):
     raise Exception("Nie udało się pobrać wektorów po maksymalnej liczbie prób.")
 
 
-# ==========================================
-# 4. GŁÓWNY PIPELINE (ETL)
-# ==========================================
+# 4. Główny pipeline
 def process_and_import():
     setup_database()
     df = load_and_clean_data()
@@ -174,13 +164,12 @@ def process_and_import():
             embedding = EXCLUDED.embedding;
     """
 
-    # Operujemy na słownikach - odporne na zmianę nazw kolumn
     all_records = df.to_dict("records")
 
     for i in range(0, total_products, BATCH_SIZE_API):
         batch = all_records[i : i + BATCH_SIZE_API]
 
-        # Przygotowanie kontekstu dla silnika AI
+        # Przygotowanie kontekstu
         texts = []
         for row in batch:
             nazwa = clean_str(
@@ -270,7 +259,7 @@ def process_and_import():
 
     cur.close()
     conn.close()
-    print("✅ PROCES IMPORTU ZAKOŃCZONY SUKCESEM!")
+    print("PROCES IMPORTU ZAKOŃCZONY SUKCESEM!")
 
 
 if __name__ == "__main__":

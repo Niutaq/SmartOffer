@@ -1,0 +1,100 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.2 0.01 250);
+  --card: oklch(0.98 0.005 250);
+  --card-foreground: oklch(0.2 0.01 250);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.2 0.01 250);
+  --primary: oklch(0.55 0.22 25); 
+  --primary-foreground: oklch(1 0 0);
+  --secondary: oklch(0.4 0.15 250);
+  --secondary-foreground: oklch(1 0 0);
+  --muted: oklch(0.95 0.01 250);
+  --muted-foreground: oklch(0.45 0.02 250);
+  --border: oklch(0.9 0.01 250);
+  --input: oklch(0.9 0.01 250);
+  --ring: var(--primary);
+}
+
+.dark {
+  --background: oklch(0.12 0.015 250);
+  --foreground: oklch(0.95 0.01 250);
+  --card: oklch(0.16 0.02 250);
+  --card-foreground: oklch(0.95 0.01 250);
+  --popover: oklch(0.14 0.02 250);
+  --popover-foreground: oklch(0.95 0.01 250);
+  --border: oklch(0.22 0.02 250);
+  --secondary: oklch(0.45 0.15 250);
+  --muted: oklch(0.2 0.02 250);
+  --muted-foreground: oklch(0.65 0.02 250);
+}
+
+@theme inline {
+  --font-sans: 'Inter', 'sans-serif';
+  --font-mono: 'Inter', 'sans-serif';
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+}
+
+@layer base {
+  * { @apply border-border; }
+  body { @apply bg-background text-foreground font-sans; }
+}
+
+.glass-panel { @apply bg-background border border-border shadow-sm; }
+.custom-scrollbar::-webkit-scrollbar { width: 6px; }
+.custom-scrollbar::-webkit-scrollbar-thumb { @apply bg-muted-foreground/20 rounded-full; }
+
+.markdown-content table { @apply w-full border-collapse my-4 text-xs bg-muted/30 rounded-lg overflow-hidden; }
+.markdown-content th { @apply bg-secondary text-secondary-foreground p-3 text-left font-semibold; }
+.markdown-content td { @apply border-b border-border/50 p-3; }
+.markdown-content tr:last-child td { @apply border-none; }
+
+@media print {
+  @page { size: auto; margin: 15mm; }
+  
+  html, body {
+    height: auto !important;
+    overflow: visible !important;
+    background: white !important;
+    color: black !important;
+  }
+
+  /* Ukryj wszystko co nie jest ofertą */
+  .no-print, aside, nav, header, button {
+    display: none !important;
+  }
+
+  /* Wyłączenie absolutnego pozycjonowania które psuje druk */
+  div {
+    position: static !important;
+    overflow: visible !important;
+    height: auto !important;
+    width: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+  }
+
+  #quote-preview-container {
+    display: block !important;
+    width: 100% !important;
+  }
+}
