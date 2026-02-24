@@ -1,4 +1,5 @@
 version: "3.8"
+
 services:
   postgres:
     image: pgvector/pgvector:pg15
@@ -17,13 +18,26 @@ services:
     image: postgrest/postgrest
     container_name: wegotit-api
     ports:
-      - "80:3000"
+      - "8080:3000"
     environment:
       PGRST_DB_URI: postgres://${DB_USER}:${DB_PASS}@postgres:5432/${DB_NAME}
       PGRST_DB_SCHEMA: public
       PGRST_DB_ANON_ROLE: ${DB_USER}
     depends_on:
       - postgres
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: wegotit-frontend
+    ports:
+      - "80:3000"
+    environment:
+      - NEXT_PUBLIC_API_URL=http://localhost:8080 
+    depends_on:
+      - api
     restart: unless-stopped
 
 volumes:
