@@ -421,26 +421,30 @@ export function ChatPanel({ onQuoteUpdate, lang, setLang }: ChatPanelProps) {
             className="w-full bg-transparent border-0 resize-y text-[13px] focus:outline-none min-h-30 max-h-100 p-4 custom-scrollbar"
           />
           <div className="flex items-center justify-between px-3 py-2 bg-slate-50/50 dark:bg-slate-900/20 border-t border-border/50">
-            <div className="relative">
+            {}
+            <div className="flex items-center gap-2">
               <button
                 onClick={() => setShowAttachMenu(!showAttachMenu)}
                 className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-muted text-secondary hover:bg-secondary/5 text-[12px] font-medium transition-colors"
               >
                 <Paperclip className="w-4 h-4" />
-                <span>Załącz plik</span>
+                <span>{t.attachFile}</span>
               </button>
+
               {showAttachMenu && (
-                <div className="absolute bottom-full mb-2 left-0 bg-popover border border-border rounded-xl p-1.5 min-w-45 shadow-2xl z-30 animate-in fade-in slide-in-from-bottom-2">
-                  <button
-                    onClick={() => fileInputRef.current?.click()}
-                    className="flex items-center gap-3 w-full px-3 py-2.5 rounded-lg text-secondary hover:bg-muted text-[13px]"
-                  >
-                    <ImageIcon className="w-4 h-4 text-primary" />
-                    Zdjęcie lub obraz
-                  </button>
-                </div>
+                <button
+                  onClick={() => {
+                    fileInputRef.current?.click();
+                    setShowAttachMenu(false);
+                  }}
+                  className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-background border border-border text-secondary hover:bg-muted text-[12px] font-medium transition-all animate-in fade-in slide-in-from-left-2 shadow-sm"
+                >
+                  <ImageIcon className="w-4 h-4 text-primary" />
+                  <span>{t.fileOrImage}</span>
+                </button>
               )}
             </div>
+
             <input
               ref={fileInputRef}
               type="file"
@@ -448,12 +452,13 @@ export function ChatPanel({ onQuoteUpdate, lang, setLang }: ChatPanelProps) {
               onChange={handleFileChange}
               multiple
             />
+
             <button
               onClick={handleSend}
               disabled={!input.trim() && attachments.length === 0}
               className="px-4 py-1.5 rounded-xl flex items-center gap-2 bg-primary text-white shadow-md hover:opacity-90 transition-all disabled:opacity-50 disabled:shadow-none font-bold text-[13px]"
             >
-              <span>Wyślij</span>
+              <span>{t.send}</span>
               <Send className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -473,14 +478,21 @@ const translations = {
     placeholder: "Opisz swoje potrzeby...",
     voiceError: "Błąd mikrofonu.",
     voiceNetworkError: "Błąd sieci mikrofonu. Wymagane HTTPS.",
+    attachFile: "Załącz",
+    fileOrImage: "Plik / Zdjęcie",
+    send: "Wyślij",
   },
   en: {
-    welcome: "Welcome to AB Bechcicki!",
+    welcome:
+      "Welcome to AB Bechcicki! I am your assistant. How can I help you today?",
     assistantName: "Sales Assistant",
-    clearChat: "Clear",
+    clearChat: "Clear chat",
     endChat: "End Session",
-    placeholder: "Type...",
+    placeholder: "Describe your needs...",
     voiceError: "Mic error.",
     voiceNetworkError: "Mic error. HTTPS required.",
+    attachFile: "Attach",
+    fileOrImage: "File / Image",
+    send: "Send",
   },
 };

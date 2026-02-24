@@ -20,7 +20,7 @@ export default function Page() {
         .toString()
         .padStart(4, "0"),
     client: "Nowy Klient",
-    project: "Wycena Materiałowa",
+    project: "Wycena",
     items: [],
     subtotal: "0.00",
     tax: "0.00",
