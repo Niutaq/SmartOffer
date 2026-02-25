@@ -1,0 +1,176 @@
+{
+  "name": "Narzędzie_Szukaj_W_Bazie",
+  "nodes": [
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://wegotit.team.ugotit.pl/api/db/rpc/match_products",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"query_embedding\": \"[{{ $json.data[0].embedding.join(',') }}]\",\n  \"match_limit\": 10\n}",
+        "options": {}
+      },
+      "id": "a4b3f858-51af-48af-a5ba-31dc73e34845",
+      "name": "2. Baza Danych - Szukaj",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        112,
+        -240
+      ]
+    },
+    {
+      "parameters": {
+        "content": "Odczytywanie - Text Embeddings - #1",
+        "height": 352,
+        "width": 992,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -416,
+        -336
+      ],
+      "typeVersion": 1,
+      "id": "4f1df5d6-d7ce-442b-8e8d-336b71097144",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://ai-gateway.ugotit.pl/openai/deployments/text-embedding-3-large/embeddings?api-version=2023-05-15",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "query",
+              "value": "=String"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "api-key",
+              "value": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VybmFtZSI6InNlYmN3eTc3NzdAZ21haWwuY29tIiwiaWF0IjoxNzY4OTA3OTY3LCJleHAiOjE3NzMxNDE1Njd9.9b3OFOmnP9nr84xIVS2M2ICrQzkrv2CmBQ_nKjtnsOc"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"input\": \"{{ $json.query || $json.input || \"brak danych\" }}\"\n}",
+        "options": {}
+      },
+      "id": "5a930e34-87e0-4492-8b8d-4dd14b791774",
+      "name": "1. AI Gateway - Tekst",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        -112,
+        -240
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\n// Zabezpieczenie przed brakiem wyników (Empty State)\nif (items.length === 0) {\n  return [{\n    json: {\n      \"wynik_wyszukiwania\": \"Brak wyników w bazie dla tego zapytania. Zgodnie z instrukcją systemową, BEZWZGLĘDNIE zastosuj regułę: [Brak produktu w systemie PIM].\"\n    }\n  }];\n}\n\n// Twardy nagłówek instruujący Agenta\nlet kontekstDlaAgenta = \"Oto lista produktów z systemu PIM. Ofertę oprzyj WYŁĄCZNIE na tych danych. ZAKAZ zmyślania cen!\\n\\n\";\n\n// Bezpieczne mapowanie danych\nitems.forEach((item, index) => {\n  const data = item.json;\n  \n  const sku = data.sku || \"Brak SKU\";\n  const daneProduktu = data.dane_produktu || \"Brak danych o produkcie\";\n  \n  // Weryfikacja ceny\n  let cena = data.cena;\n  if (!cena || parseFloat(cena) === 0) {\n    cena = \"[Brak ceny w PIM - użyj znacznika braku produktu]\";\n  } else {\n    cena = `${parseFloat(cena).toFixed(2)} PLN`;\n  }\n\n  kontekstDlaAgenta += `--- PRODUKT ${index + 1} ---\\n`;\n  kontekstDlaAgenta += `SKU: ${sku}\\n`;\n  kontekstDlaAgenta += `Cena katalogowa netto: ${cena}\\n`;\n  kontekstDlaAgenta += `Parametry i nazwa: ${daneProduktu}\\n\\n`;\n});\n\n// Zwracamy czysty, bezpieczny kontekst\nreturn [{\n  json: {\n    \"wynik_wyszukiwania\": kontekstDlaAgenta\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        352,
+        -240
+      ],
+      "id": "6fbc1322-c7fc-4b14-8947-a5864aef5d07",
+      "name": "Formatowanie Tekstu"
+    },
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "query"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -336,
+        -240
+      ],
+      "id": "1ac567ee-612c-4200-8b9b-806c653a5ddd",
+      "name": "Workflow - Początek"
+    }
+  ],
+  "pinData": {
+    "Workflow - Początek": [
+      {
+        "json": {
+          "query": "Tynk"
+        }
+      }
+    ]
+  },
+  "connections": {
+    "2. Baza Danych - Szukaj": {
+      "main": [
+        [
+          {
+            "node": "Formatowanie Tekstu",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "1. AI Gateway - Tekst": {
+      "main": [
+        [
+          {
+            "node": "2. Baza Danych - Szukaj",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Workflow - Początek": {
+      "main": [
+        [
+          {
+            "node": "1. AI Gateway - Tekst",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": false
+  },
+  "versionId": "616e2ef4-939c-43d9-89aa-819b45bf18f5",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "af966773959efcf7e8b395a576d81ba9c24861238541837447947b59619bfdf7"
+  },
+  "id": "BgXEPrySsbyyPK9OFtvrB",
+  "tags": []
+}

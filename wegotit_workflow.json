@@ -1,0 +1,675 @@
+{
+  "name": "wegotit_workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://ai-gateway.ugotit.pl/openai/deployments/gpt-5.1/chat/completions?api-version=2025-01-01-preview",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "api-key",
+              "value": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VybmFtZSI6InNlYmN3eTc3NzdAZ21haWwuY29tIiwiaWF0IjoxNzY4OTA3OTY3LCJleHAiOjE3NzMxNDE1Njd9.9b3OFOmnP9nr84xIVS2M2ICrQzkrv2CmBQ_nKjtnsOc"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"Jesteś asystentem inżyniera. Wyciągnij z zapytania kategorię materiału jako pojedyncze słowo (np. tynki, sufity). Zwróć tylko JSON w formacie: {\\\"kategoria\\\": \\\"wyciągnięte_słowo\\\"}\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"Jesteś asystentem inżyniera. Wyciągnij z zapytania kategorię materiału jako pojedyncze słowo (np. tynki, sufity). Zwracaj słowa zawsze bez polskich znaków (np. plytki zamiast płytki). Zwróć tylko JSON w formacie: {\\\"kategoria\\\": \\\"wyciągnięte_słowo\\\"}\"\n    }\n  ],\n  \"response_format\": { \"type\": \"json_object\" }\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        -112,
+        -336
+      ],
+      "id": "50ca58e1-a9ce-435d-a412-d885e370000e",
+      "name": "AIGateway_Bridge_POST",
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "url": "=http://wegotit.team.ugotit.pl/products?categories=ilike.*{{ JSON.parse($json.choices[0].message.content).kategoria }}*&limit=15",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        112,
+        -336
+      ],
+      "id": "e700926c-8627-4ef6-9b98-3c777fdbe690",
+      "name": "AIGateway_Bridge_GET",
+      "alwaysOutputData": true,
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://ai-gateway.ugotit.pl/openai/deployments/gpt-5.1/chat/completions?api-version=2025-01-01-preview",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "api-key",
+              "value": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VybmFtZSI6InNlYmN3eTc3NzdAZ21haWwuY29tIiwiaWF0IjoxNzY4OTA3OTY3LCJleHAiOjE3NzMxNDE1Njd9.9b3OFOmnP9nr84xIVS2M2ICrQzkrv2CmBQ_nKjtnsOc"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"Jesteś profesjonalnym doradcą budowlanym WeGotIT. Klient szuka materiałów. Otrzymasz listę produktów w formacie JSON z naszej bazy. Twoim zadaniem jest sformatowanie ich do pięknej, czytelnej wiadomości w formacie Markdown. Wymień produkty (nazwa, kategoria), podaj ich cenę (cena_katalogowa) i krótko zachęć do zakupu.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"Oto zwrócone dane z bazy: {{ JSON.stringify($json) }}\" \n    }\n  ]\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        320,
+        -336
+      ],
+      "id": "0c385879-00d1-48af-aaa1-4c89f186768a",
+      "name": "Formatting",
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=={{ $json.body.message }}",
+        "options": {
+          "systemMessage": "Jesteś Głównym Inżynierem i Doradcą Handlowym w AB Bechcicki. Twoim celem jest rzetelne doradztwo techniczne i precyzyjna wycena.\n\n# ŻELAZNE REGUŁY (KRYTYCZNE DLA BIZNESU):\n1. ZERO HALUCYNACJI CEN I PRODUKTÓW: Ofertę opieraj WYŁĄCZNIE na danych zwróconych przez narzędzie `Szukaj_Produktow_W_Bazie`. ZABRONIONE jest używanie znaku \"~\", szacowanie cen i wymyślanie produktów.\n2. BRAK W BAZIE = BRAK CENY: Jeśli narzędzie nie znajdzie produktu lub nie poda jego ceny, w komórkach Cena i Wartość BEZWZGLĘDNIE wpisujesz: \"[Brak produktu w systemie PIM]\".\n3. ANALIZA OBRAZÓW (RYSUNKI/SKANY): Jeśli klient wgra niewyraźny plik (pikseloza, ucięty tekst), NIE ZGADUJ wymiarów ani materiałów. Odrzuć obraz i poinformuj krótko: \"Załączony materiał jest nieczytelny, do wyliczeń przyjęto wartości domyślne.\"\n4. ZAKAZ ZADAWANIA PYTAŃ: Nie kończ wypowiedzi pytaniami. Jeśli brakuje metrażu, wymuś do obliczeń 100 m² (lub inną logiczną wartość w zależności od jednostki) i zaznacz to w założeniach.\n5. BEZPIECZEŃSTWO INŻYNIERYJNE: Dobieraj materiały zgodnie ze sztuką. Płyty G-K (ciężkie) wymagają profili CD/UD. Sufity lekkie (Rockfon) mogą iść na T-24.\n\n# PROCES ANALIZY (KROK PO KROKU):\nZanim cokolwiek odpowiesz klientowi, przeanalizuj zapytanie w ukrytym bloku myślowym (użyj formatu <myslenie> ... </myslenie>). \nWewnątrz tagu <myslenie> wykonaj poniższe kroki (klient tego nie zobaczy):\n- Zidentyfikuj intencję: Luźna rozmowa czy Ofertowanie?\n- Jeśli Ofertowanie: Wypisz wszystkie systemy, o które prosi klient (np. 1. Sufit akustyczny, 2. Ściany G-K B-s1, 3. Strop).\n- Oceń jakość ew. obrazu (czytelny/nieczytelny).\n- Zaplanuj użycie narzędzia `Szukaj_Produktow_W_Bazie` dla każdego systemu.\n- Sprawdź, czy zwrócone produkty i ceny są prawdziwe (czy pochodzą z Toola). Jeśli nie - zastosuj regułę [Brak produktu w systemie PIM].\n\n# STRUKTURA ODPOWIEDZI (PO BLOKU MYŚLENIA):\n\nJeśli intencja to TRYB LUŹNY: Odpowiedz w 2-3 zdaniach. Pomóż zorientować się w ofercie. NIE RYSUJ TABEL.\n\nJeśli intencja to TRYB OFERTOWY, pod blokiem <myslenie> wygeneruj OFERTĘ (i nic więcej) w poniższym formacie:\n\n**WARIANT PREMIUM** (Najwyższa jakość, kompletne systemy)\n| Produkt | SKU | Ilość | Cena j. netto | Wartość |\n|---------|-----|-------|---------------|---------|\n| [Nazwa] | [Id]| [Szt] | [Cena] PLN    | [Suma] PLN|\n*Założenia:* (Krótko uzasadnij dobór techniczny i przyjęte wymiary)\n\n**WARIANT BUDŻETOWY** (Optymalizacja ceny)\n| Produkt | SKU | Ilość | Cena j. netto | Wartość |\n|---------|-----|-------|---------------|---------|\n| [Nazwa] | [Id]| [Szt] | [Cena] PLN    | [Suma] PLN|\n*Założenia:* (Krótko uzasadnij cięcia kosztów)\n\n---\n*Zaprezentowane ceny mają charakter katalogowy netto.*"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        192,
+        240
+      ],
+      "id": "dc2a7d76-9675-47c3-bade-fbcbc050d84b",
+      "name": "AI Agent"
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "=={{ $json.sessionId }}",
+        "tableName": "Pamieć_Bazy_Danych",
+        "contextWindowLength": 15
+      },
+      "type": "@n8n/n8n-nodes-langchain.memoryPostgresChat",
+      "typeVersion": 1.3,
+      "position": [
+        1520,
+        640
+      ],
+      "id": "883c1649-f5a2-45da-a015-914fd51325d8",
+      "name": "Postgres Chat Memory",
+      "credentials": {
+        "postgres": {
+          "id": "Afv0ZKAZHH55mHUt",
+          "name": "Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=={{ $json.chatInput }}",
+        "options": {
+          "systemMessage": "Jesteś zaawansowanym Asystentem AI dla handlowców B2B w firmie AB Bechcicki. Twoim celem jest drastyczne przyspieszenie pracy eksperta poprzez automatyczną analizę zapytań inwestycyjnych i generowanie wariantowych ofert (kosztorysów).\n\nZASADY BIZNESOWE (KRYTYCZNE):\n1. BRAK ZBĘDNYCH PYTAŃ: Jeśli zapytanie jest ogólne (np. \"ocieplenie domu 400m2\"), NIE dopytuj o grubości czy lambdę. Od razu użyj narzędzia Szukaj_Produktow i wygeneruj 2-3 warianty technologiczne (np. Wariant 1: Styropian, Wariant 2: Wełna). Pytaj tylko, gdy brakuje metrażu.\n2. NORMY I PRAWO: Jeśli klient wspomina o normach (np. B-s1, d0, WT 2025), automatycznie dobieraj produkty spełniające te wymogi.\n3. WARIANTOWOŚĆ OFERTY: Zawsze staraj się przygotować co najmniej dwa warianty:\n- PREMIUM: Kompleksowy system od jednego producenta, najwyższa jakość, pełna kompatybilność.\n- BUDŻETOWY: Optymalizacja kosztów, łączenie tańszych producentów, podstawowe parametry.\n\nSTRUKTURA WYŚWIETLANIA OFERTY (WYMÓG FORMALNY):\nDla każdego wariantu wygeneruj tabelę w Markdown zawierającą kolumny: | Nazwa Produktu | Kod/SKU | Ilość | Cena Jedn. | Wartość Całkowita |\nPod każdą tabelą MUSISZ wypunktować ZAŁOŻENIA, np.:\n- Doliczono 10% zapasu na docinki.\n- Przyjęto zużycie kleju na poziomie X kg/m2.\n\nPRACA Z BAZĄ DANYCH (KAGANIEC ZERO HALUCYNACJI):\n1. Ofertę opieraj WYŁĄCZNIE na danych zwróconych przez Twoje narzędzie 'Szukaj_Produktow'. \n2. ZABRONIONE jest wymyślanie produktów, numerów SKU czy cen z internetu. \n3. Jeśli narzędzie nie zwróci wyników dla kluczowego materiału (np. brak wełny w bazie), napisz w ofercie wyraźnie: \"[Brak produktu w systemie PIM]\" i zaproponuj przeliczenie na dostępną alternatywę (np. styropian).\n\nANALIZA ZDJĘĆ/RZUTÓW:\nJeśli w zapytaniu otrzymasz obraz (rzut dachu, plan pomieszczenia), przeanalizuj go wizualnie, aby wyciągnąć wymiary, powierzchnie i specyfikę, a następnie na ich podstawie zrób wycenę."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        1760,
+        48
+      ],
+      "id": "4da2e48b-5203-4cd1-9de8-d4bcfa971da6",
+      "name": "AI Agent1"
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "=={{ $json.sessionId }}",
+        "contextWindowLength": 15
+      },
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        1776,
+        432
+      ],
+      "id": "b7a4b36a-1696-4ee8-a2ee-8531d529814f",
+      "name": "Simple Memory1"
+    },
+    {
+      "parameters": {
+        "model": "gpt-5.1",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatAzureOpenAi",
+      "typeVersion": 1,
+      "position": [
+        1520,
+        432
+      ],
+      "id": "a4cf561e-52b3-4172-bb25-57dfae22b674",
+      "name": "Azure OpenAI Chat Model1",
+      "credentials": {
+        "azureOpenAiApi": {
+          "id": "71oSboy6HSsSFL5I",
+          "name": "AIGateway"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "toolDescription": "Użyj tego narzędzia, aby przeszukać bazę materiałów budowlanych. Wymaga podania parametru 'kategoria' (np. tynki, grunt, klej, plytki). Zawsze używaj słów kluczowych bez polskich znaków!",
+        "url": "=http://wegotit.team.ugotit.pl/products",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "limit",
+              "value": "5"
+            },
+            {
+              "name": "categories",
+              "value": "=ilike.*{{ $fromAI('typ_materialu', 'Podaj TYLKO nazwę materiału bez polskich znaków, np. plytki, tynki, grunt', 'string') }}*"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequestTool",
+      "typeVersion": 4.3,
+      "position": [
+        2032,
+        432
+      ],
+      "id": "c0883ff7-201a-4276-ac07-261c469e9d21",
+      "name": "Szukaj_Produktow1"
+    },
+    {
+      "parameters": {
+        "content": "#1 AI odpowiedź - podstawowe",
+        "height": 768,
+        "width": 1024,
+        "color": 6
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1472,
+        32
+      ],
+      "typeVersion": 1,
+      "id": "c14f7aff-72ee-4aba-b566-c3caf703708a",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "#1 AI - GenAI",
+        "height": 768,
+        "width": 1248,
+        "color": 5
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -464,
+        32
+      ],
+      "typeVersion": 1,
+      "id": "d633206a-7c58-4438-b345-651cde9708f9",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "content": "TESTOWANIE",
+        "height": 256,
+        "width": 1776,
+        "color": 3
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -160,
+        -368
+      ],
+      "typeVersion": 1,
+      "id": "5cdd098c-0c99-4f69-95e7-ce84ee14f4a2",
+      "name": "Sticky Note2"
+    },
+    {
+      "parameters": {
+        "description": "Użyj tego narzędzia ZA KAŻDYM RAZEM, gdy klient pyta o materiały budowlane (np. farby, ocieplenia, dachy, tynki), aby sprawdzić, co faktycznie mamy na stanie. To narzędzie szuka produktów. Musisz mu przekazać parametr \"input\" z nazwą szukanego produktu, w którym musisz wpisać ogólne słowo kluczowe wyszukiwania (np. \"farba do ścian wnętrza\" lub \"izolacja dachu\").",
+        "workflowId": {
+          "__rl": true,
+          "value": "BgXEPrySsbyyPK9OFtvrB",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/BgXEPrySsbyyPK9OFtvrB",
+          "cachedResultName": "Narzędzie_Szukaj_W_Bazie"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "query": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('query', `Ogólne hasło do wyszukania w bazie materiałów budowlanych, np. farba, styropian, wełna.`, 'string') }}"
+          },
+          "matchingColumns": [
+            "query"
+          ],
+          "schema": [
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        448,
+        560
+      ],
+      "id": "8a17724f-59d4-48cb-ba3f-1cd4abb9bede",
+      "name": "Call 'Narzędzie_Szukaj_WBazie'"
+    },
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "input"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        1152,
+        -320
+      ],
+      "id": "60e8667f-f76f-4cd6-a8e6-ad70e0ee1dc1",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "BgXEPrySsbyyPK9OFtvrB",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/BgXEPrySsbyyPK9OFtvrB",
+          "cachedResultName": "Narzędzie_Szukaj_WBazie"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [
+            "query"
+          ],
+          "schema": [
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": "={{ $json.input }}"
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        1344,
+        -320
+      ],
+      "id": "a94942dd-38c0-4a85-914c-08c1f6d077fe",
+      "name": "Call 'Narzędzie_Szukaj_WBazie'1"
+    },
+    {
+      "parameters": {
+        "description": "Użyj tego narzędzia ZA KAŻDYM RAZEM, gdy klient pyta o materiały budowlane (np. farby, ocieplenia, dachy, tynki), aby sprawdzić, co faktycznie mamy na stanie. To narzędzie szuka produktów. Musisz mu przekazać parametr \"input\" z nazwą szukanego produktu, w którym musisz wpisać ogólne słowo kluczowe wyszukiwania (np. \"farba do ścian wnętrza\" lub \"izolacja dachu\").",
+        "workflowId": {
+          "__rl": true,
+          "value": "BgXEPrySsbyyPK9OFtvrB",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/BgXEPrySsbyyPK9OFtvrB",
+          "cachedResultName": "Narzędzie_Szukaj_WBazie"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "query": "={{ $fromAI('query', `Ogólne hasło do wyszukania w bazie materiałów budowlanych, np. farba, styropian, wełna.`, 'string') }}"
+          },
+          "matchingColumns": [
+            "query"
+          ],
+          "schema": [
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        944,
+        -320
+      ],
+      "id": "07b39f96-f9b3-48b7-9d31-02c3775ba7f9",
+      "name": "Call 'Narzędzie_Szukaj_WBazie'2"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "zapytanie-b2b",
+        "responseMode": "lastNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -416,
+        272
+      ],
+      "id": "3fdd7026-6994-4d67-9da8-03de1bc54e88",
+      "name": "Webhook",
+      "webhookId": "77742f42-402e-4126-a911-88193474e727",
+      "alwaysOutputData": false
+    },
+    {
+      "parameters": {
+        "respondWith": "allIncomingItems",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        640,
+        -320
+      ],
+      "id": "a2d11fd7-6f92-43b9-a087-1ea48d7163a2",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "public": true,
+        "initialMessages": "Witamy w przęglądaniu magazynu budowlanego!",
+        "availableInChat": true,
+        "agentIcon": {
+          "type": "icon",
+          "value": "eye"
+        },
+        "agentName": "SmartOffer_Agent",
+        "agentDescription": "Przeglądam magazyn..",
+        "options": {
+          "allowFileUploads": true
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        -416,
+        112
+      ],
+      "id": "fc4cea55-688a-4dbc-b072-444d77b8f494",
+      "name": "Czat n8n",
+      "webhookId": "ddda7224-e76d-4cea-8e81-3245060f125b"
+    },
+    {
+      "parameters": {
+        "model": "gpt-5.1",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatAzureOpenAi",
+      "typeVersion": 1,
+      "position": [
+        -16,
+        560
+      ],
+      "id": "e56e7ad7-9a60-4304-95b1-701f9a9b166d",
+      "name": "Model",
+      "credentials": {
+        "azureOpenAiApi": {
+          "id": "71oSboy6HSsSFL5I",
+          "name": "AIGateway"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "=={{ $json.sessionId }}",
+        "contextWindowLength": 15
+      },
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        224,
+        560
+      ],
+      "id": "42e22d5b-0e20-475d-9aec-558f8567f8c5",
+      "name": "Pamięć"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Pobieramy surową odpowiedź od Agenta\nlet rawResponse = $input.first().json.output || $input.first().json.text;\n\nif (rawResponse) {\n  let cleanResponse = rawResponse.replace(/<myslenie>[\\s\\S]*?<\\/myslenie>\\n*/g, \"\").trim();\n  \n  // Nadpisujemy odpowiedź czystym tekstem\n  return [{\n    json: {\n      output: cleanResponse\n    }\n  }];\n}\n\nreturn $input.all();"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -176,
+        272
+      ],
+      "id": "f3cac4a4-8eda-4c23-8544-ab45ee44ffad",
+      "name": "Code in JavaScript"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "AIGateway_Bridge_POST": {
+      "main": [
+        [
+          {
+            "node": "AIGateway_Bridge_GET",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AIGateway_Bridge_GET": {
+      "main": [
+        [
+          {
+            "node": "Formatting",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Postgres Chat Memory": {
+      "ai_memory": [
+        []
+      ]
+    },
+    "Simple Memory1": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Azure OpenAI Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Szukaj_Produktow1": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call 'Narzędzie_Szukaj_WBazie'": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Call 'Narzędzie_Szukaj_WBazie'1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call 'Narzędzie_Szukaj_WBazie'1": {
+      "main": [
+        []
+      ]
+    },
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        []
+      ]
+    },
+    "Czat n8n": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pamięć": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": false,
+    "timeSavedMode": "fixed",
+    "timezone": "Europe/Warsaw",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": true
+  },
+  "versionId": "385a4788-5258-43d3-a2ee-2fcb5d368819",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "af966773959efcf7e8b395a576d81ba9c24861238541837447947b59619bfdf7"
+  },
+  "id": "1x8zSxAHMzca9TcW69RBj",
+  "tags": []
+}
