@@ -1,8 +1,8 @@
-"use client";
+'use client';
 
-import { useState, useRef, useCallback } from "react";
-import { useTheme } from "next-themes";
-import Image from "next/image";
+import { useState, useRef, useCallback } from 'react';
+import { useTheme } from 'next-themes';
+import Image from 'next/image';
 import {
   Send,
   Paperclip,
@@ -16,16 +16,16 @@ import {
   Sun,
   Moon,
   Globe,
-} from "lucide-react";
-import { cn } from "@/lib/utils";
+} from 'lucide-react';
+import { cn } from '@/lib/utils';
 
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import { toast } from "sonner";
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import { toast } from 'sonner';
 
 interface Message {
   id: string;
-  role: "assistant" | "user";
+  role: 'assistant' | 'user';
   content: string;
   timestamp: string;
   attachments?: { name: string; type: string; data?: string }[];
@@ -52,8 +52,8 @@ export interface QuoteData {
 
 interface ChatPanelProps {
   onQuoteUpdate: (updater: (prev: QuoteData) => QuoteData) => void;
-  lang: "pl" | "en";
-  setLang: (lang: "pl" | "en") => void;
+  lang: 'pl' | 'en';
+  setLang: (lang: 'pl' | 'en') => void;
 }
 
 export function ChatPanel({ onQuoteUpdate, lang, setLang }: ChatPanelProps) {
@@ -62,21 +62,21 @@ export function ChatPanel({ onQuoteUpdate, lang, setLang }: ChatPanelProps) {
 
   const initialMessages: Message[] = [
     {
-      id: "1",
-      role: "assistant",
+      id: '1',
+      role: 'assistant',
       content: t.welcome,
       timestamp: new Date().toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
+        hour: '2-digit',
+        minute: '2-digit',
       }),
     },
   ];
 
   const [messages, setMessages] = useState<Message[]>(initialMessages);
-  const [input, setInput] = useState("");
-  const [attachments, setAttachments] = useState<
-    { name: string; type: string; data?: string }[]
-  >([]);
+  const [input, setInput] = useState('');
+  const [attachments, setAttachments] = useState<{ name: string; type: string; data?: string }[]>(
+    [],
+  );
   const [showAttachMenu, setShowAttachMenu] = useState(false);
   const [showOptionsMenu, setShowOptionsMenu] = useState(false);
   const [isTyping, setIsTyping] = useState(false);
@@ -84,7 +84,7 @@ export function ChatPanel({ onQuoteUpdate, lang, setLang }: ChatPanelProps) {
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const scrollToBottom = useCallback(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, []);
 
   const clearChat = () => {
@@ -94,20 +94,18 @@ export function ChatPanel({ onQuoteUpdate, lang, setLang }: ChatPanelProps) {
   };
 
   const parseQuoteFromContent = (content: string) => {
-    const rows = content.split("\n");
+    const rows = content.split('\n');
     const items: QuoteItem[] = [];
 
     rows.forEach((row) => {
       // Wykrywanie tabeli (pipes) lub list z cenami
       if (
-        (row.includes("|") &&
-          !row.includes("---") &&
-          !row.toLowerCase().includes("produkt")) ||
+        (row.includes('|') && !row.includes('---') && !row.toLowerCase().includes('produkt')) ||
         /\d+,\d{2}\s*zł/i.test(row)
       ) {
-        const cols = row.includes("|")
+        const cols = row.includes('|')
           ? row
-              .split("|")
+              .split('|')
               .map((c) => c.trim())
               .filter(Boolean)
           : row
@@ -117,14 +115,12 @@ export function ChatPanel({ onQuoteUpdate, lang, setLang }: ChatPanelProps) {
 
         if (cols.length >= 3) {
           const name = cols[0];
-          const qty = cols.find((c) => /\d+\s*(szt|op|m2|l)/i.test(c)) || "1";
+          const qty = cols.find((c) => /\d+\s*(szt|op|m2|l)/i.test(c)) || '1';
           const pricePart = cols[cols.length - 1];
-          const cleanPrice = pricePart
-            .replace(/[^0-9,.]/g, "")
-            .replace(",", ".");
+          const cleanPrice = pricePart.replace(/[^0-9,.]/g, '').replace(',', '.');
 
           if (name && !isNaN(parseFloat(cleanPrice))) {
-            items.push({ name, qty, unit: "", price: cleanPrice });
+            items.push({ name, qty, unit: '', price: cleanPrice });
           }
         }
       }
@@ -132,18 +128,15 @@ export function ChatPanel({ onQuoteUpdate, lang, setLang }: ChatPanelProps) {
 
     if (items.length === 0) return null;
 
-    const subtotal = items.reduce(
-      (sum, item) => sum + (parseFloat(item.price) || 0),
-      0,
-    );
+    const subtotal = items.reduce((sum, item) => sum + (parseFloat(item.price) || 0), 0);
     const tax = subtotal * 0.23;
     const total = subtotal + tax;
 
     return {
       items,
-      subtotal: subtotal.toLocaleString("pl-PL", { minimumFractionDigits: 2 }),
-      tax: tax.toLocaleString("pl-PL", { minimumFractionDigits: 2 }),
-      total: total.toLocaleString("pl-PL", { minimumFractionDigits: 2 }),
+      subtotal: subtotal.toLocaleString('pl-PL', { minimumFractionDigits: 2 }),
+      tax: tax.toLocaleString('pl-PL', { minimumFractionDigits: 2 }),
+      total: total.toLocaleString('pl-PL', { minimumFractionDigits: 2 }),
     };
   };
 
@@ -153,18 +146,17 @@ export function ChatPanel({ onQuoteUpdate, lang, setLang }: ChatPanelProps) {
     const currentAttachments = [...attachments];
     const userMsg: Message = {
       id: Date.now().toString(),
-      role: "user",
+      role: 'user',
       content: input,
       timestamp: new Date().toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
+        hour: '2-digit',
+        minute: '2-digit',
       }),
-      attachments:
-        currentAttachments.length > 0 ? currentAttachments : undefined,
+      attachments: currentAttachments.length > 0 ? currentAttachments : undefined,
     };
 
     setMessages((prev) => [...prev, userMsg]);
-    setInput("");
+    setInput('');
     setAttachments([]);
     setIsTyping(true);
     setTimeout(scrollToBottom, 50);
@@ -172,12 +164,9 @@ export function ChatPanel({ onQuoteUpdate, lang, setLang }: ChatPanelProps) {
     try {
       const formData = new FormData();
       const fullMessage =
-        input +
-        (currentAttachments.length
-          ? ` [Załącznik: ${currentAttachments[0].name}]`
-          : "");
-      formData.append("message", fullMessage);
-      formData.append("lang", lang);
+        input + (currentAttachments.length ? ` [Załącznik: ${currentAttachments[0].name}]` : '');
+      formData.append('message', fullMessage);
+      formData.append('lang', lang);
 
       // Wybieramy pierwszy obraz jako 'file' dla endpointu Vision
       if (currentAttachments.length > 0) {
@@ -185,26 +174,26 @@ export function ChatPanel({ onQuoteUpdate, lang, setLang }: ChatPanelProps) {
         if (att.data) {
           const res = await fetch(att.data);
           const blob = await res.blob();
-          formData.append("file", blob, att.name);
+          formData.append('file', blob, att.name);
         }
       }
 
-      const response = await fetch("/api/chat", {
-        method: "POST",
+      const response = await fetch('/api/chat', {
+        method: 'POST',
         body: formData,
       });
 
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Błąd");
+      if (!response.ok) throw new Error(data.error || 'Błąd');
 
-      const aiContent = data.output || data.message || "Błąd asystenta.";
+      const aiContent = data.output || data.message || 'Błąd asystenta.';
       const aiMsg: Message = {
         id: (Date.now() + 1).toString(),
-        role: "assistant",
+        role: 'assistant',
         content: aiContent,
         timestamp: new Date().toLocaleTimeString([], {
-          hour: "2-digit",
-          minute: "2-digit",
+          hour: '2-digit',
+          minute: '2-digit',
         }),
       };
 
@@ -213,7 +202,7 @@ export function ChatPanel({ onQuoteUpdate, lang, setLang }: ChatPanelProps) {
       const parsed = parseQuoteFromContent(aiContent);
       if (parsed) onQuoteUpdate((prev: QuoteData) => ({ ...prev, ...parsed }));
     } catch (error: unknown) {
-      toast.error((error as Error).message || "Wystąpił nieznany błąd");
+      toast.error((error as Error).message || 'Wystąpił nieznany błąd');
     } finally {
       setIsTyping(false);
       setTimeout(scrollToBottom, 50);
@@ -226,25 +215,23 @@ export function ChatPanel({ onQuoteUpdate, lang, setLang }: ChatPanelProps) {
       const processed = await Promise.all(
         Array.from(files).map(async (file) => {
           // Precyzyjne otypowanie obietnicy (Promise)
-          return new Promise<{ name: string; type: string; data?: string }>(
-            (resolve) => {
-              const reader = new FileReader();
-              reader.onloadend = () => {
-                resolve({
-                  name: file.name,
-                  type: file.type.startsWith("image/") ? "image" : "document",
-                  // Zrzutowanie wyniku na stringa (Base64), aby pasowało do interfejsu
-                  data: reader.result ? (reader.result as string) : undefined,
-                });
-              };
-              reader.readAsDataURL(file);
-            },
-          );
+          return new Promise<{ name: string; type: string; data?: string }>((resolve) => {
+            const reader = new FileReader();
+            reader.onloadend = () => {
+              resolve({
+                name: file.name,
+                type: file.type.startsWith('image/') ? 'image' : 'document',
+                // Zrzutowanie wyniku na stringa (Base64), aby pasowało do interfejsu
+                data: reader.result ? (reader.result as string) : undefined,
+              });
+            };
+            reader.readAsDataURL(file);
+          });
         }),
       );
       setAttachments((prev) => [...prev, ...processed]);
       // Reset input value to allow selecting the same file again
-      e.target.value = "";
+      e.target.value = '';
     }
     setShowAttachMenu(false);
   };
@@ -260,9 +247,7 @@ export function ChatPanel({ onQuoteUpdate, lang, setLang }: ChatPanelProps) {
             <div className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-500 border-2 border-background" />
           </div>
           <div>
-            <h2 className="text-sm font-bold text-secondary leading-tight">
-              {t.assistantName}
-            </h2>
+            <h2 className="text-sm font-bold text-secondary leading-tight">{t.assistantName}</h2>
             <p className="text-[10px] font-bold text-primary uppercase">
               AB Bechcicki &middot; Online
             </p>
@@ -270,21 +255,17 @@ export function ChatPanel({ onQuoteUpdate, lang, setLang }: ChatPanelProps) {
         </div>
         <div className="flex items-center gap-2">
           <button
-            onClick={() => setLang(lang === "pl" ? "en" : "pl")}
+            onClick={() => setLang(lang === 'pl' ? 'en' : 'pl')}
             className="w-10 h-8 rounded-lg flex items-center justify-center text-secondary border border-border bg-card shadow-sm"
           >
             <Globe className="w-4 h-4 mr-1" />
             <span className="text-[10px] font-bold uppercase">{lang}</span>
           </button>
           <button
-            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
             className="w-8 h-8 rounded-lg flex items-center justify-center text-secondary border border-border bg-card shadow-sm"
           >
-            {theme === "dark" ? (
-              <Sun className="w-4 h-4" />
-            ) : (
-              <Moon className="w-4 h-4" />
-            )}
+            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
           <div className="relative">
             <button
@@ -319,17 +300,17 @@ export function ChatPanel({ onQuoteUpdate, lang, setLang }: ChatPanelProps) {
           <div
             key={msg.id}
             className={cn(
-              "flex gap-3 max-w-[95%] md:max-w-[85%]",
-              msg.role === "user" ? "ml-auto flex-row-reverse" : "",
+              'flex gap-3 max-w-[95%] md:max-w-[85%]',
+              msg.role === 'user' ? 'ml-auto flex-row-reverse' : '',
             )}
           >
             <div
               className={cn(
-                "w-8 h-8 rounded-full flex items-center justify-center shrink-0 mt-0.5 shadow-sm overflow-hidden border border-border",
-                msg.role === "assistant" ? "bg-white p-1" : "bg-primary",
+                'w-8 h-8 rounded-full flex items-center justify-center shrink-0 mt-0.5 shadow-sm overflow-hidden border border-border',
+                msg.role === 'assistant' ? 'bg-white p-1' : 'bg-primary',
               )}
             >
-              {msg.role === "assistant" ? (
+              {msg.role === 'assistant' ? (
                 <Image src="/logo.png" alt="AI" width={24} height={24} />
               ) : (
                 <User className="w-4 h-4 text-white" />
@@ -338,16 +319,14 @@ export function ChatPanel({ onQuoteUpdate, lang, setLang }: ChatPanelProps) {
             <div className="flex flex-col gap-1">
               <div
                 className={cn(
-                  "rounded-2xl px-4 py-3 shadow-md",
-                  msg.role === "assistant"
-                    ? "bg-card border border-border rounded-tl-md"
-                    : "bg-secondary text-white rounded-tr-md",
+                  'rounded-2xl px-4 py-3 shadow-md',
+                  msg.role === 'assistant'
+                    ? 'bg-card border border-border rounded-tl-md'
+                    : 'bg-secondary text-white rounded-tr-md',
                 )}
               >
                 <div className="text-[13px] leading-relaxed markdown-content">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                    {msg.content}
-                  </ReactMarkdown>
+                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
                 </div>
                 {msg.attachments && msg.attachments.length > 0 && (
                   <div className="mt-2 pt-2 border-t border-white/10 flex flex-wrap gap-2">
@@ -356,7 +335,7 @@ export function ChatPanel({ onQuoteUpdate, lang, setLang }: ChatPanelProps) {
                         key={i}
                         className="flex items-center gap-1.5 px-2 py-1 rounded bg-black/10 text-[10px] font-medium"
                       >
-                        {att.type === "image" ? (
+                        {att.type === 'image' ? (
                           <ImageIcon className="w-3 h-3" />
                         ) : (
                           <FileUp className="w-3 h-3" />
@@ -367,9 +346,7 @@ export function ChatPanel({ onQuoteUpdate, lang, setLang }: ChatPanelProps) {
                   </div>
                 )}
               </div>
-              <p className="text-[10px] text-muted-foreground px-1">
-                {msg.timestamp}
-              </p>
+              <p className="text-[10px] text-muted-foreground px-1">{msg.timestamp}</p>
             </div>
           </div>
         ))}
@@ -395,11 +372,7 @@ export function ChatPanel({ onQuoteUpdate, lang, setLang }: ChatPanelProps) {
               className="flex items-center gap-2 px-2 py-1 rounded-lg bg-muted text-xs border border-border"
             >
               <span>{att.name}</span>
-              <button
-                onClick={() =>
-                  setAttachments((prev) => prev.filter((_, idx) => idx !== i))
-                }
-              >
+              <button onClick={() => setAttachments((prev) => prev.filter((_, idx) => idx !== i))}>
                 <X className="w-3 h-3" />
               </button>
             </div>
@@ -412,7 +385,7 @@ export function ChatPanel({ onQuoteUpdate, lang, setLang }: ChatPanelProps) {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
+              if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
                 handleSend();
               }
@@ -470,29 +443,27 @@ export function ChatPanel({ onQuoteUpdate, lang, setLang }: ChatPanelProps) {
 
 const translations = {
   pl: {
-    welcome:
-      "Witaj w AB Bechcicki! Jestem Twoim asystentem. W czym mogę Ci dzisiaj pomóc?",
-    assistantName: "Asystent Sprzedaży",
-    clearChat: "Wyczyść czat",
-    endChat: "Zakończ sesję",
-    placeholder: "Opisz swoje potrzeby...",
-    voiceError: "Błąd mikrofonu.",
-    voiceNetworkError: "Błąd sieci mikrofonu. Wymagane HTTPS.",
-    attachFile: "Załącz",
-    fileOrImage: "Plik / Zdjęcie",
-    send: "Wyślij",
+    welcome: 'Witaj w AB Bechcicki! Jestem Twoim asystentem. W czym mogę Ci dzisiaj pomóc?',
+    assistantName: 'Asystent Sprzedaży',
+    clearChat: 'Wyczyść czat',
+    endChat: 'Zakończ sesję',
+    placeholder: 'Opisz swoje potrzeby...',
+    voiceError: 'Błąd mikrofonu.',
+    voiceNetworkError: 'Błąd sieci mikrofonu. Wymagane HTTPS.',
+    attachFile: 'Załącz',
+    fileOrImage: 'Plik / Zdjęcie',
+    send: 'Wyślij',
   },
   en: {
-    welcome:
-      "Welcome to AB Bechcicki! I am your assistant. How can I help you today?",
-    assistantName: "Sales Assistant",
-    clearChat: "Clear chat",
-    endChat: "End Session",
-    placeholder: "Describe your needs...",
-    voiceError: "Mic error.",
-    voiceNetworkError: "Mic error. HTTPS required.",
-    attachFile: "Attach",
-    fileOrImage: "File / Image",
-    send: "Send",
+    welcome: 'Welcome to AB Bechcicki! I am your assistant. How can I help you today?',
+    assistantName: 'Sales Assistant',
+    clearChat: 'Clear chat',
+    endChat: 'End Session',
+    placeholder: 'Describe your needs...',
+    voiceError: 'Mic error.',
+    voiceNetworkError: 'Mic error. HTTPS required.',
+    attachFile: 'Attach',
+    fileOrImage: 'File / Image',
+    send: 'Send',
   },
 };

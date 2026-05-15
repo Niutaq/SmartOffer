@@ -4,9 +4,9 @@ const nextConfig = {
     return [
       {
         source: '/api/db/:path*',
-        destination: 'http://api:3000/:path*', 
+        destination: 'http://api:3000/:path*',
       },
-    ]
+    ];
   },
-}
+};
 export default nextConfig;

@@ -1,65 +1,61 @@
-"use client";
+'use client';
 
-import { Download, Copy, FileText, Printer } from "lucide-react";
-import type { QuoteData } from "./chat-panel";
-import { toast } from "sonner";
+import { Download, Copy, FileText, Printer } from 'lucide-react';
+import type { QuoteData } from './chat-panel';
+import { toast } from 'sonner';
 
 interface QuotePreviewProps {
   quote: QuoteData | null;
-  lang: "pl" | "en";
+  lang: 'pl' | 'en';
   onQuoteChange: (field: keyof QuoteData, value: string) => void;
 }
 
 const translations = {
   pl: {
-    title: "Podgląd Oferty",
-    liveDoc: "Dokument generowany na żywo",
-    noActive: "Brak aktywnej oferty",
-    noActiveDesc: "Rozpocznij rozmowę, aby wygenerować ofertę materiałową.",
-    quoteNum: "Numer Oferty",
-    client: "Klient",
-    project: "Projekt",
-    dateLabel: "Data złożenia",
-    items: "Pozycje Materiałowe",
-    subtotal: "Suma netto",
-    tax: "VAT (23%)",
-    total: "SUMA BRUTTO",
-    download: "Pobierz CSV",
-    print: "Drukuj",
-    copy: "Kopiuj link",
-    downloadSuccess: "Pobrano plik CSV",
-    linkSuccess: "Link skopiowany",
-    companyInfo: "AB Bechcicki Sp. z o.o.",
-    companyDetails: "ul. Opolska 182, 52-014 Wrocław",
+    title: 'Podgląd Oferty',
+    liveDoc: 'Dokument generowany na żywo',
+    noActive: 'Brak aktywnej oferty',
+    noActiveDesc: 'Rozpocznij rozmowę, aby wygenerować ofertę materiałową.',
+    quoteNum: 'Numer Oferty',
+    client: 'Klient',
+    project: 'Projekt',
+    dateLabel: 'Data złożenia',
+    items: 'Pozycje Materiałowe',
+    subtotal: 'Suma netto',
+    tax: 'VAT (23%)',
+    total: 'SUMA BRUTTO',
+    download: 'Pobierz CSV',
+    print: 'Drukuj',
+    copy: 'Kopiuj link',
+    downloadSuccess: 'Pobrano plik CSV',
+    linkSuccess: 'Link skopiowany',
+    companyInfo: 'AB Bechcicki Sp. z o.o.',
+    companyDetails: 'ul. Opolska 182, 52-014 Wrocław',
   },
   en: {
-    title: "Quote Preview",
-    liveDoc: "Live generated document",
-    noActive: "No active quote",
-    noActiveDesc: "Start a conversation to generate a material quote.",
-    quoteNum: "Quote Number",
-    client: "Client",
-    project: "Project",
-    dateLabel: "Submission Date",
-    items: "Material Items",
-    subtotal: "Net total",
-    tax: "VAT (23%)",
-    total: "TOTAL GROSS",
-    download: "Download CSV",
-    print: "Print",
-    copy: "Copy link",
-    downloadSuccess: "CSV file downloaded",
-    linkSuccess: "Link copied",
-    companyInfo: "AB Bechcicki Sp. z o.o.",
-    companyDetails: "ul. Opolska 182, 52-014 Wrocław",
+    title: 'Quote Preview',
+    liveDoc: 'Live generated document',
+    noActive: 'No active quote',
+    noActiveDesc: 'Start a conversation to generate a material quote.',
+    quoteNum: 'Quote Number',
+    client: 'Client',
+    project: 'Project',
+    dateLabel: 'Submission Date',
+    items: 'Material Items',
+    subtotal: 'Net total',
+    tax: 'VAT (23%)',
+    total: 'TOTAL GROSS',
+    download: 'Download CSV',
+    print: 'Print',
+    copy: 'Copy link',
+    downloadSuccess: 'CSV file downloaded',
+    linkSuccess: 'Link copied',
+    companyInfo: 'AB Bechcicki Sp. z o.o.',
+    companyDetails: 'ul. Opolska 182, 52-014 Wrocław',
   },
 };
 
-export function QuotePreview({
-  quote,
-  lang,
-  onQuoteChange,
-}: QuotePreviewProps) {
+export function QuotePreview({ quote, lang, onQuoteChange }: QuotePreviewProps) {
   const t = translations[lang];
 
   const handlePrint = () => {
@@ -68,15 +64,13 @@ export function QuotePreview({
 
   const handleDownload = () => {
     if (!quote) return;
-    const headers = "Produkt,Ilosc,Cena\n";
-    const rows = quote.items
-      .map((item) => `${item.name},${item.qty},${item.price}`)
-      .join("\n");
-    const csvContent = "data:text/csv;charset=utf-8," + headers + rows;
+    const headers = 'Produkt,Ilosc,Cena\n';
+    const rows = quote.items.map((item) => `${item.name},${item.qty},${item.price}`).join('\n');
+    const csvContent = 'data:text/csv;charset=utf-8,' + headers + rows;
     const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `oferta_${quote.id}.csv`);
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    link.setAttribute('download', `oferta_${quote.id}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -89,9 +83,7 @@ export function QuotePreview({
         <div className="w-16 h-16 rounded-2xl bg-muted flex items-center justify-center mb-5">
           <FileText className="w-7 h-7 text-muted-foreground" />
         </div>
-        <h3 className="text-base font-semibold text-foreground mb-2">
-          {t.noActive}
-        </h3>
+        <h3 className="text-base font-semibold text-foreground mb-2">{t.noActive}</h3>
         <p className="text-[13px] text-muted-foreground leading-relaxed max-w-65">
           {t.noActiveDesc}
         </p>
@@ -123,47 +115,43 @@ export function QuotePreview({
                     src="/logo.png"
                     alt="Logo"
                     style={{
-                      width: "160px",
-                      height: "auto",
-                      marginBottom: "15px",
+                      width: '160px',
+                      height: 'auto',
+                      marginBottom: '15px',
                     }}
                   />
                   <div
                     style={{
-                      color: "#004A99",
-                      fontWeight: "bold",
-                      fontSize: "20px",
+                      color: '#004A99',
+                      fontWeight: 'bold',
+                      fontSize: '20px',
                     }}
                   >
                     {t.companyInfo}
                   </div>
-                  <div style={{ color: "#000", fontSize: "12px" }}>
-                    {t.companyDetails}
-                  </div>
+                  <div style={{ color: '#000', fontSize: '12px' }}>{t.companyDetails}</div>
                 </td>
-                <td style={{ textAlign: "right", verticalAlign: "top" }}>
+                <td style={{ textAlign: 'right', verticalAlign: 'top' }}>
                   <div
                     style={{
-                      color: "#E30613",
-                      fontWeight: "bold",
-                      fontSize: "28px",
+                      color: '#E30613',
+                      fontWeight: 'bold',
+                      fontSize: '28px',
                     }}
                   >
                     OFERTA
                   </div>
                   <div
                     style={{
-                      color: "#000",
-                      fontWeight: "bold",
-                      fontSize: "14px",
-                      marginTop: "5px",
+                      color: '#000',
+                      fontWeight: 'bold',
+                      fontSize: '14px',
+                      marginTop: '5px',
                     }}
                   >
                     Nr: {quote.id}
                   </div>
-                  <div style={{ color: "#000", fontSize: "12px" }}>
-                    Data: {today}
-                  </div>
+                  <div style={{ color: '#000', fontSize: '12px' }}>Data: {today}</div>
                 </td>
               </tr>
             </tbody>
@@ -176,9 +164,7 @@ export function QuotePreview({
             <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">
               {t.quoteNum}
             </span>
-            <span className="text-xs text-primary font-semibold">
-              {quote.id}
-            </span>
+            <span className="text-xs text-primary font-semibold">{quote.id}</span>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 print:grid-cols-3">
             <div>
@@ -188,13 +174,9 @@ export function QuotePreview({
               <input
                 type="text"
                 value={quote.client}
-                onChange={(e) => onQuoteChange("client", e.target.value)}
+                onChange={(e) => onQuoteChange('client', e.target.value)}
                 className="w-full bg-transparent border-b border-transparent hover:border-border focus:border-primary focus:outline-none transition-colors text-[13px] font-bold text-foreground print:text-black p-0 m-0"
-                placeholder={
-                  lang === "pl"
-                    ? "Wpisz nazwę klienta..."
-                    : "Enter client name..."
-                }
+                placeholder={lang === 'pl' ? 'Wpisz nazwę klienta...' : 'Enter client name...'}
               />
             </div>
             <div>
@@ -204,22 +186,16 @@ export function QuotePreview({
               <input
                 type="text"
                 value={quote.project}
-                onChange={(e) => onQuoteChange("project", e.target.value)}
+                onChange={(e) => onQuoteChange('project', e.target.value)}
                 className="w-full bg-transparent border-b border-transparent hover:border-border focus:border-primary focus:outline-none transition-colors text-[13px] font-bold text-foreground print:text-black p-0 m-0"
-                placeholder={
-                  lang === "pl"
-                    ? "Wpisz nazwę projektu..."
-                    : "Enter project name..."
-                }
+                placeholder={lang === 'pl' ? 'Wpisz nazwę projektu...' : 'Enter project name...'}
               />
             </div>
             <div>
               <div className="text-[11px] text-muted-foreground uppercase font-semibold mb-1">
                 {t.dateLabel}
               </div>
-              <div className="text-[13px] font-bold text-foreground print:text-black">
-                {today}
-              </div>
+              <div className="text-[13px] font-bold text-foreground print:text-black">{today}</div>
             </div>
           </div>
         </div>
@@ -238,17 +214,13 @@ export function QuotePreview({
               <div key={i} className="glass-panel rounded-xl p-3.5 bg-card">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex-1">
-                    <p className="text-[12px] font-bold text-foreground">
-                      {item.name}
-                    </p>
+                    <p className="text-[12px] font-bold text-foreground">{item.name}</p>
                     <p className="text-[11px] text-muted-foreground">
                       {item.qty} {item.unit}
                     </p>
                   </div>
                   <div className="text-right">
-                    <p className="text-[13px] font-bold text-foreground">
-                      {item.price} PLN
-                    </p>
+                    <p className="text-[13px] font-bold text-foreground">{item.price} PLN</p>
                   </div>
                 </div>
               </div>
@@ -261,40 +233,40 @@ export function QuotePreview({
               <tr className="border-b border-gray-400">
                 <th
                   style={{
-                    textAlign: "left",
-                    padding: "10px",
-                    fontSize: "10px",
-                    color: "#666",
+                    textAlign: 'left',
+                    padding: '10px',
+                    fontSize: '10px',
+                    color: '#666',
                   }}
                 >
                   Lp.
                 </th>
                 <th
                   style={{
-                    textAlign: "left",
-                    padding: "10px",
-                    fontSize: "10px",
-                    color: "#666",
+                    textAlign: 'left',
+                    padding: '10px',
+                    fontSize: '10px',
+                    color: '#666',
                   }}
                 >
                   Produkt
                 </th>
                 <th
                   style={{
-                    textAlign: "center",
-                    padding: "10px",
-                    fontSize: "10px",
-                    color: "#666",
+                    textAlign: 'center',
+                    padding: '10px',
+                    fontSize: '10px',
+                    color: '#666',
                   }}
                 >
                   Ilość
                 </th>
                 <th
                   style={{
-                    textAlign: "right",
-                    padding: "10px",
-                    fontSize: "10px",
-                    color: "#666",
+                    textAlign: 'right',
+                    padding: '10px',
+                    fontSize: '10px',
+                    color: '#666',
                   }}
                 >
                   Wartość
@@ -304,31 +276,31 @@ export function QuotePreview({
             <tbody>
               {quote.items.map((item, i) => (
                 <tr key={i} className="border-b border-gray-200">
-                  <td style={{ padding: "10px", fontSize: "12px" }}>{i + 1}</td>
+                  <td style={{ padding: '10px', fontSize: '12px' }}>{i + 1}</td>
                   <td
                     style={{
-                      padding: "10px",
-                      fontSize: "12px",
-                      fontWeight: "bold",
+                      padding: '10px',
+                      fontSize: '12px',
+                      fontWeight: 'bold',
                     }}
                   >
                     {item.name}
                   </td>
                   <td
                     style={{
-                      padding: "10px",
-                      fontSize: "12px",
-                      textAlign: "center",
+                      padding: '10px',
+                      fontSize: '12px',
+                      textAlign: 'center',
                     }}
                   >
                     {item.qty}
                   </td>
                   <td
                     style={{
-                      padding: "10px",
-                      fontSize: "12px",
-                      textAlign: "right",
-                      fontWeight: "bold",
+                      padding: '10px',
+                      fontSize: '12px',
+                      textAlign: 'right',
+                      fontWeight: 'bold',
                     }}
                   >
                     {item.price} PLN
@@ -344,25 +316,19 @@ export function QuotePreview({
           <table className="w-full">
             <tbody>
               <tr className="print:border-none">
-                <td className="text-[12px] text-muted-foreground py-1">
-                  {t.subtotal}
-                </td>
+                <td className="text-[12px] text-muted-foreground py-1">{t.subtotal}</td>
                 <td className="text-[13px] font-bold text-right py-1 print:text-black">
                   {quote.subtotal} PLN
                 </td>
               </tr>
               <tr>
-                <td className="text-[12px] text-muted-foreground py-1">
-                  {t.tax}
-                </td>
+                <td className="text-[12px] text-muted-foreground py-1">{t.tax}</td>
                 <td className="text-[13px] font-bold text-right py-1 print:text-black">
                   {quote.tax} PLN
                 </td>
               </tr>
               <tr className="border-t border-border print:border-gray-400">
-                <td className="text-[14px] font-black py-3 uppercase">
-                  {t.total}
-                </td>
+                <td className="text-[14px] font-black py-3 uppercase">{t.total}</td>
                 <td className="text-lg font-black text-right py-3 text-primary print:text-red-600">
                   {quote.total} PLN
                 </td>
@@ -374,16 +340,13 @@ export function QuotePreview({
         {/* Stopka druku */}
         <div className="hidden print:block mt-20 pt-10 border-t border-gray-300 text-[10px] text-gray-500">
           <p>
-            Oferta handlowa przygotowana przez Asystenta AI AB Bechcicki.
-            Dokument nie stanowi oferty w rozumieniu Kodeksu Cywilnego.
+            Oferta handlowa przygotowana przez Asystenta AI AB Bechcicki. Dokument nie stanowi
+            oferty w rozumieniu Kodeksu Cywilnego.
           </p>
           <p className="mt-1">
-            Wszystkie ceny są cenami katalogowymi i wymagają potwierdzenia u
-            opiekuna handlowego.
+            Wszystkie ceny są cenami katalogowymi i wymagają potwierdzenia u opiekuna handlowego.
           </p>
-          <p className="mt-4 font-bold">
-            Wygenerowano: {new Date().toLocaleString()}
-          </p>
+          <p className="mt-4 font-bold">Wygenerowano: {new Date().toLocaleString()}</p>
         </div>
       </div>
 
