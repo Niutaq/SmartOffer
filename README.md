@@ -27,7 +27,9 @@ Our system is based on a modern, modular microservices architecture:
 * **PostgreSQL + PostgREST** - For high-performance data querying.
 * **Docker & Docker Compose** - For environment immutability and easy deployment on EC2.
 
-## 📦 Deployment Instructions (AWS EC2)
+## Deployment Instructions (AWS EC2)
+
+> **Important Note:** This solution was originally deployed on a dedicated AWS infrastructure provided by the UGotIT competition organizers (including pre-configured S3 buckets, n8n instances, and network rules). These resources are no longer active post-competition. The following instructions are preserved for historical reference and as a guide for potential future deployments in a similar environment.
 
 ### 1. Prerequisites
 * **Infrastructure:** AWS EC2 instance with Linux (e.g., Ubuntu or Amazon Linux).
