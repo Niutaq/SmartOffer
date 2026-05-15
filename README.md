@@ -1,4 +1,4 @@
-# SmartOffer - B2B Intelligent Sales Assistant
+# SmartOffer - B2B Intelligent Sales Assistant Demo
 
 ![SmartOffer Screenshot](./public/images/screenshot.png)
 
