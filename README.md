@@ -1,11 +1,11 @@
 # SmartOffer - B2B Intelligent Sales Assistant Demo
 
-![SmartOffer Screenshot](./public/images/screenshot.png)
+<img width="1457" height="771" alt="smart_offer_concept" src="https://github.com/user-attachments/assets/f31a94a7-a3e8-41cf-ab63-6e2d4e798f9f" />
 
 > **Note:** This application was developed as part of a B2B competition (UGotIT) for a Polish client (AB Bechcicki). Therefore, the application interface, business logic, internal documents (like `Instrukcja.md`), and variables are in Polish to meet the client's direct requirements.
 
 ## About the Project
-**SmartOffer** is an advanced, Enterprise-grade AI agent designed to automate and accelerate the quotation process in the B2B construction sector. The solution integrates with a massive product database (nearly 100,000 PIM indexes), analyzes user intents and attachments, and generates precise, print-ready material quotes in real-time.
+**SmartOffer** is an agent designed to automate and accelerate the quotation process in the B2B construction sector. The solution integrates with a massive product database (nearly 100,000 PIM indexes), analyzes user intents and attachments, and generates precise, print-ready material quotes in real-time.
 
 ### Key Features:
 * **Live Quote Generation:** Automatically builds a document with itemized lists, calculating net/gross totals based on natural conversation.
@@ -77,5 +77,6 @@ The application uses Docker Compose. To build the images and run the environment
 docker-compose up -d --build
 ```
 
----
-*Created by the wegotit (AB Bechcicki Team)*
+---<img width="1457" height="771" alt="smart_offer_concept" src="https://github.com/user-attachments/assets/15af6dfb-4354-4d22-9d3f-25004509bf89" />
+<img width="1457" height="771" alt="smart_offer_concept" src="https://github.com/user-attachments/assets/08ca33c9-fbf8-4e1c-a250-bb57bf86c9e5" />
+
