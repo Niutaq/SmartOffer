@@ -77,6 +77,3 @@ The application uses Docker Compose. To build the images and run the environment
 docker-compose up -d --build
 ```
 
----<img width="1457" height="771" alt="smart_offer_concept" src="https://github.com/user-attachments/assets/15af6dfb-4354-4d22-9d3f-25004509bf89" />
-<img width="1457" height="771" alt="smart_offer_concept" src="https://github.com/user-attachments/assets/08ca33c9-fbf8-4e1c-a250-bb57bf86c9e5" />
-
