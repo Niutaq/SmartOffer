@@ -2,7 +2,7 @@ BEGIN;
 
 ALTER TABLE public.products
   ADD COLUMN IF NOT EXISTS application text CHECK (application IN ('indoor', 'outdoor', 'both')),
-  ADD COLUMN IF NOT EXISTS unit text CHECK (unit IN ('szt.', 'worek', 'opak.', 'litr')),
+  ADD COLUMN IF NOT EXISTS unit text CHECK (unit IS NULL OR char_length(unit) BETWEEN 1 AND 32),
   ADD COLUMN IF NOT EXISTS vat_basis_points integer CHECK (vat_basis_points BETWEEN 0 AND 10000);
 
 GRANT SELECT (application, unit, vat_basis_points)

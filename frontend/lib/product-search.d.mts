@@ -1,6 +1,5 @@
 export interface ProductSearchOptions {
   env?: Record<string, string | undefined>;
-  fetchImpl?: typeof fetch;
   logger?: Pick<Console, 'error'>;
 }
 

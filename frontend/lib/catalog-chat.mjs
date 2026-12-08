@@ -1,12 +1,14 @@
-import { searchCatalog } from './product-search.mjs';
+import { searchCatalogMcp as searchCatalog } from './catalog-mcp-client.mjs';
 import { appOrigin, rateLimited, readJsonBody, responseJson as json } from './request-security.mjs';
 import {
   claimConversation, consumeLimit, currentSession, finishConversation, readConversation,
   releaseConversation, resetConversation,
 } from './session-store.mjs';
-import { eligibleForObservation, observeJev } from './jev.mjs';
+import { runGatedChat } from './jev.mjs';
 import { ConversationModelOffline, planConversation } from './conversation-plan.mjs';
-import { categoryTerms, factsFrom, needsApplication, resolveNeeds } from './conversation-needs.mjs';
+import {
+  catalogExclusions, catalogPreferTerms, categoryTerms, factsFrom, needsApplication, resolveNeeds,
+} from './conversation-needs.mjs';
 import { checkedCatalogTerms, polishTermVariants } from './catalog-terms.mjs';
 import { isPaintColorTerm, paintColors } from './paint-colors.mjs';
 
@@ -35,20 +37,30 @@ const ignoredWords = new Set((
 const skuPattern = /\b[a-z]{2,8}-\d{2,12}\b/i;
 const positions = ['pierwsz', 'drug', 'trzec'];
 const englishPositions = ['first', 'second', 'third'];
-const quoteRequest = /\b(ofert\w*|wycen\w*|quote|ile (?:to |bedzie )?wyjdzie|ile (?:to |bedzie )?kosztowalo|ile zaplace|laczny koszt|koszt calosci|how much (?:for|would))\b/;
+const quoteRequest = /\b(ofert\w*|wycen\w*|quote|ile (?:to |bedzie )?wyjdzie|ile (?:to |bedzie )?kosztowa\w*|ile zaplace|laczny koszt|koszt calosci|how much (?:for|would|will|does|is))\b/;
+const listTotalRequest = /\b(?:suma(?:\s+(?:tych\s+)?koszt\w*)?|sume(?:\s+(?:tych\s+)?koszt\w*)?|podsumuj\w*|lacznie|razem|calosc|cala\s+sum\w*|calkowit\w*\s+(?:sum\w*|koszt\w*)|wszystk(?:ich|ie|o)?(?:\s+wybran\w*)?|total(?:\s+cost)?|grand\s+total|altogether|all\s+(?:of\s+)?(?:them|these|those))\b/;
+const listCostQuestion = /\b(?:ile(?:\s+\w+){0,5}\s+(?:kosztowa\w*|wyjdzie|zaplace)|(?:jaka|jaki|jakie)\s+(?:bedzie\s+)?(?:cena|koszt|suma)|(?:cena|koszt|kwot\w*)\s+(?:za\s+)?(?:to|te|ta|tych|wszystk\w*|liste|calosc)|how much(?:\s+\w+){0,4}\s+(?:cost|be)|what(?:'| i)?s\s+the\s+(?:total|cost|price))\b/;
+const listReference = /\b(?:tych(?:\s+produkt\w*)?|tej\s+listy|powyzsz\w*|powyzej|these|those|the\s+list|these\s+products)\b/;
 const priceQuestion = /^(?:a )?(?:ile (?:to )?kosztuje|jaka jest cena|how much is it)[?.! ]*$/;
 const priceRequest = /\b(?:podaj (?:mi )?(?:cene|ceny)|(?:jaka|ile) (?:jest )?cena|ile (?:\w+ ){0,3}kosztuje|how much is|what is the price)\b/;
-const catalogRequest = /\b(?:znajdz|wyszukaj|poszukaj|pokaz(?:uj|esz)?|szukam|daj(?: mi)?|poprosze|potrzebuje|(?:czy|co) (?:macie|masz)|find|search for|show me|do you (?:have|carry))\b/;
+const catalogRequest = /\b(?:znajdz|wyszukaj|poszukaj|pokaz(?:uj|esz)?|szukam|daj(?: mi)?|poprosze|potrzebuje|(?:czy|co) (?:macie|masz)|find|search for|show me|do you (?:have|carry)|wybierzesz|dobierz|polec)\b/;
 const catalogReference = /\b(?:pokaz(?:uj)?|daj|poprosze) (?:mi )?(?:ten|te|ta|to|tamten|pierwsz\w*|drug\w*|trzec\w*)\b/;
 const namedSearch = /^(?:(?:ok|a|to|prosze)[,! ]+)*(?:znajdz|wyszukaj|poszukaj|pokaz(?:uj|esz)?|szukam|daj(?: mi)?|poprosze|potrzebuje|(?:czy )?(?:macie|masz)|find|search for|show me|do you (?:have|carry))\b[\s,:-]*(.*)$/;
 const namedPrice = /^(?:a )?(?:podaj (?:mi )?cene|jaka (?:jest )?cena|ile kosztuje|how much is|what is the price of)\b[\s,:-]*(.*)$/;
 const applicationAnswer = /^(?:(?:raczej|oczywiscie|tylko|tak|jednak|do|na) )*(?:wewnatrz|zewnatrz|wnetrz\w*|wewnetrzn\w*|zewnetrzn\w*|indoor|indoors|outdoor|outdoors|inside|outside)[.!? ]*$/;
-const wallPaint = /\b(?:do scian\w*|na scian\w*|wall paint|for (?:the )?walls?)\b/;
+const wallPaint = /\b(?:do scian\w*|na scian\w*|scian\w*|pokoj\w*|wall paint|for (?:the )?walls?)\b/;
 const differentPaintColor = /\b(?:inn\w* (?:kolor\w*|odcien\w*|odcieni\w*)|(?:kolor\w*|odcien\w*|odcieni\w*) inn\w*|other colou?rs?|different (?:colou?r|shade))\b/;
 const paintingGoal = /\b(?:chce|chcial\w*|zamierzam|planuje|musze)\s+(?:po|od|prze)?malow\w*\b/;
 const colorOnly = /^(?:(?:a|to|tylko|moze|jednak|kolor|odcien|jasny|jasna|ciemny|ciemna)\s+)*[a-z]+(?:-[a-z]+)?[?!. ]*$/;
 const namedShade = /\b(?:w (?:kolorze|odcieniu)\s+|(?:kolor|odcien)\s*:\s*)([a-z0-9]+(?:-[a-z0-9]+)?)/;
+const assentOrPrior = /\b(?:tak|ok|okej|dobrze|pewnie|jasne|poprosze|prosze|dawaj|chce|biore|bieremy|zamawiam|tego|tej|tym|tą|tę|o ktorej|o ktorym|o tym|wspomnian\w*|mowil\w*|mowiles|powiedzial\w*|ta sama|ten sam|calosc|wszystk\w*)\b/;
+const shortPriorRef = /^(?:te|ta|to|ten)[.!? ]*$/;
 const stockAssertion = /\b(?:nie ma (?:u nas|w (?:naszym |tym )?(?:sklepie|katalogu|ofercie|danych)|oferty|ceny|cen)|nie (?:mamy|sprzedajemy|oferujemy)|(?:produkt|towar|farba) (?:jest|nie jest) dostepn\w*|(?:out of|in) stock|we (?:do not|don't) (?:carry|sell|have))\b/;
+const leakedActionAnswer = /^(?:reply|search|refine|details|quote|unclear|restricted)[.!?]*$/i;
+const socialOnly = /^(?:(?:hej|ej|czesc|witaj|dzien dobry|hello|hi|hey|yo)\b[\s,.]*)+(?:ponownie|znowu|again)?[\s!:).]*$/;
+const confusedOnly = /^(?:\?+|h+m+|eee+|uu+m+|co\??|what\??|sorry|nie rozumiem)[.!\s?]*$/;
+const listMetaQuestion = /\b(?:sa|jest|czy|kolor\w*|dostepn\w*|macie|masz|ktore|ktora|ktory|pasuj\w*|tez|z\s*tych|na\s+liscie|among\s+them|available|in\s+stock)\b/;
+const colorStems = ['bial', 'czarn', 'szar', 'czerwon', 'zielon', 'niebies', 'zolt', 'braz', 'bezow', 'kremow', 'green', 'blue', 'white', 'black', 'grey', 'gray', 'red', 'yellow'];
 const quoteUnits = [
   [/^(szt|sztuki|sztuk|units?)$/, 'szt.'],
   [/^(worek|worki|workow|bags?)$/, 'worek'],
@@ -133,6 +145,102 @@ function makeQuote(product, quantity) {
     items: [{ sku: product.sku, name: product.name, qty: String(quantity), unit: product.unit, price: money(unitPrice) }],
     subtotal: money(net), tax: money(tax), total: money(net + tax),
   };
+}
+
+function makeQuotes(products, quantity = 1) {
+  if (!products.length || quantity < 1 || quantity > 999) return null;
+  const items = [];
+  let net = 0n;
+  let tax = 0n;
+  for (const product of products) {
+    const cents = moneyToCents(product.price);
+    if (cents === null || product.unit === null || product.vatBasisPoints === null) return null;
+    const unitPrice = BigInt(cents);
+    const lineNet = unitPrice * BigInt(quantity);
+    const lineTax = (lineNet * BigInt(product.vatBasisPoints) + 5000n) / 10000n;
+    items.push({
+      sku: product.sku,
+      name: product.name,
+      qty: String(quantity),
+      unit: product.unit,
+      price: money(unitPrice),
+    });
+    net += lineNet;
+    tax += lineTax;
+  }
+  return { items, subtotal: money(net), tax: money(tax), total: money(net + tax) };
+}
+
+function roomFloorM2(text) {
+  const match = text.match(/\b(\d{1,4}(?:[.,]\d{1,2})?)\s*m(?:\s*[2²]|2\b)/);
+  if (!match) return null;
+  const value = Number(match[1].replace(',', '.'));
+  return Number.isFinite(value) && value >= 1 && value <= 5000 ? value : null;
+}
+
+function packLiters(product) {
+  const match = `${product.name ?? ''} ${product.description ?? ''}`.match(/\b(\d+(?:[.,]\d+)?)\s*l\b/i);
+  if (!match) return null;
+  const value = Number(match[1].replace(',', '.'));
+  return Number.isFinite(value) && value > 0 && value <= 200 ? value : null;
+}
+
+/** Indicative wall-paint volume from floor area (2.5× walls, 2 coats, ~10 m²/L). */
+function estimatePaintJob(products, floorM2, colorSlots, pl) {
+  const usable = products
+    .map((product) => {
+      const liters = packLiters(product);
+      const cents = moneyToCents(product.price);
+      if (!liters || cents === null || product.unit === null || product.vatBasisPoints === null) return null;
+      return { product, liters, perLiter: cents / liters };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.perLiter - b.perLiter);
+  if (!usable.length) return null;
+  const wallM2 = floorM2 * 2.5;
+  const litersNeeded = Math.max(1, Math.ceil((wallM2 * 2) / 10));
+  const slots = Math.max(1, Math.min(colorSlots || 1, usable.length, 3));
+  const litersPerColor = Math.max(1, Math.ceil(litersNeeded / slots));
+  const picks = usable.slice(0, slots).map(({ product, liters }) => ({
+    product,
+    liters,
+    packs: Math.min(999, Math.max(1, Math.ceil(litersPerColor / liters))),
+  }));
+  const items = [];
+  let net = 0n;
+  let tax = 0n;
+  for (const { product, packs } of picks) {
+    const unitPrice = BigInt(moneyToCents(product.price));
+    const lineNet = unitPrice * BigInt(packs);
+    const lineTax = (lineNet * BigInt(product.vatBasisPoints) + 5000n) / 10000n;
+    items.push({
+      sku: product.sku,
+      name: product.name,
+      qty: String(packs),
+      unit: product.unit,
+      price: money(unitPrice),
+    });
+    net += lineNet;
+    tax += lineTax;
+  }
+  const quote = { items, subtotal: money(net), tax: money(tax), total: money(net + tax) };
+  const packSummary = picks.map(({ packs, liters }) => `${packs}×${liters} l`).join(', ');
+  const note = pl
+    ? `Szacunek dla **${floorM2} m²** podłogi (~**${Math.round(wallM2)} m²** ścian, 2 warstwy, ~10 m²/l): ok. **${litersNeeded} l** → ${packSummary}. Netto **${quote.subtotal} PLN**, brutto **${quote.total} PLN** (orientacyjnie).`
+    : `Estimate for **${floorM2} m²** floor (~**${Math.round(wallM2)} m²** walls, 2 coats, ~10 m²/L): about **${litersNeeded} L** → ${packSummary}. Net **${quote.subtotal} PLN**, gross **${quote.total} PLN** (indicative).`;
+  return { quote, note };
+}
+
+async function verifyCatalogProducts(products, search, env) {
+  const verified = [];
+  for (const product of products) {
+    const [current] = await search({
+      terms: [], sku: product.sku, application: null, maxPriceCents: null,
+    }, env);
+    if (!current || current.sku !== product.sku) return null;
+    verified.push(current);
+  }
+  return verified;
 }
 
 function selectedPosition(message) {
@@ -299,12 +407,97 @@ export async function buildCatalogReply(input, state, env, search = searchCatalo
 }
 
 function advisorProse(answer) {
-  // Leave ordinary prose intact while reserving catalog facts for typed results.
-  const sentences = answer.trim().split(/(?<=[.!?])\s+/);
-  return escapeMarkdown(sentences.filter((sentence) =>
-    !skuPattern.test(sentence) &&
-    !stockAssertion.test(normalize(sentence)) &&
-    !/[€$£]|https?:|www\.|\b(?:pln|eur|usd|zl|zlot\w*|sku)\b/i.test(normalize(sentence))).join(' '));
+  const text = typeof answer === 'string' ? answer.trim() : '';
+  if (!text || leakedActionAnswer.test(text)) return '';
+  const sentences = text.split(/(?<=[.!?…])\s+/).map((part) => part.trim()).filter(Boolean);
+  return escapeMarkdown(sentences.filter((sentence) => {
+    const normalized = normalize(sentence);
+    return !leakedActionAnswer.test(sentence) &&
+      !skuPattern.test(sentence) &&
+      !stockAssertion.test(normalized) &&
+      !/\b(?:netto|brutto|subtotal|vat)\b/i.test(normalized) &&
+      !/[€$£]|https?:|www\.|\b(?:pln|eur|usd|zl|zlot\w*|sku)\b/i.test(normalized) &&
+      !/\b(?:kosztuje|cena|wartosc|ok\.|okolo|katalogow\w*)\b/i.test(normalized) &&
+      !/\b\d+(?:[.,]\d+)?\s*(?:l|litrow|kg|szt|opak)\b/i.test(normalized);
+  }).join(' '));
+}
+
+/** Sum leftover hits only when the user clearly means the current list — not a new job. */
+function wantsExistingListTotal(text, facts, products, extras) {
+  const { position, exactSku, costIntent, quantity } = extras;
+  if (!costIntent || products.length < 2 || position >= 0 || exactSku || quantity) return false;
+  if (facts.unsupported || facts.technical) return false;
+  // New material / room job must search (or clarify), never re-quote stale hits.
+  if (facts.category || facts.wallSurface || facts.floorOrIndustrial) return false;
+  // Prefer explicit “these / suma / całość” cues (incl. “poproszę o całość kwot tych…”).
+  if (listReference.test(text) || listTotalRequest.test(text)) return true;
+  // Bare cost asks without a new product brief may total the current hits.
+  if (catalogRequest.test(text)) return false;
+  return listCostQuestion.test(text) || quoteRequest.test(text);
+}
+
+function colorStemsIn(text) {
+  return colorStems.filter((stem) => new RegExp(`\\b${stem}\\w*`).test(text));
+}
+
+function recentUserBlob(state) {
+  return (state.messages ?? [])
+    .filter(({ role, content }) => role === 'user' && typeof content === 'string')
+    .slice(-6)
+    .map(({ content }) => normalize(content))
+    .join(' ');
+}
+
+function colorCoverageReply(products, stems, pl) {
+  const blob = normalize(products.map((product) => `${product.name} ${product.description ?? ''}`).join(' '));
+  const present = stems.filter((stem) => blob.includes(stem));
+  const missing = stems.filter((stem) => !present.includes(stem));
+  const label = (stem) => ({
+    bial: pl ? 'biały' : 'white', czarn: pl ? 'czarny' : 'black', szar: pl ? 'szary' : 'grey',
+    czerwon: pl ? 'czerwony' : 'red', zielon: pl ? 'zielony' : 'green', niebies: pl ? 'niebieski' : 'blue',
+    zolt: pl ? 'żółty' : 'yellow', braz: pl ? 'brązowy' : 'brown', bezow: pl ? 'beżowy' : 'beige',
+    kremow: pl ? 'kremowy' : 'cream', green: 'green', blue: 'blue', white: 'white', black: 'black',
+    grey: 'grey', gray: 'grey', red: 'red', yellow: 'yellow',
+  }[stem] ?? stem);
+  if (!stems.length) {
+    return pl
+      ? 'Na liście mam kilka pozycji katalogowych. Napisz, który kolor lub SKU mam sprawdzić.'
+      : 'I have several catalog rows on the list. Tell me which colour or SKU to check.';
+  }
+  if (!missing.length) {
+    return pl
+      ? `Tak — w ostatnich wynikach widać dopasowanie do: ${present.map(label).join(', ')}.`
+      : `Yes — the latest hits cover: ${present.map(label).join(', ')}.`;
+  }
+  if (!present.length) {
+    return pl
+      ? `W tych ${products.length} pozycjach nie widzę: ${missing.map(label).join(', ')}. Mogę poszukać osobno każdego koloru w katalogu.`
+      : `I do not see ${missing.map(label).join(', ')} in these ${products.length} rows. I can search the catalog for each colour.`;
+  }
+  return pl
+    ? `Z ostatnich wyników: jest ${present.map(label).join(', ')}, brakuje ${missing.map(label).join(', ')}. Mogę wyszukać brakujące kolory osobno.`
+    : `From the latest hits: have ${present.map(label).join(', ')}, missing ${missing.map(label).join(', ')}. I can search for the missing colours.`;
+}
+
+function lastAssistantText(state) {
+  return [...(state.messages ?? [])].reverse()
+    .find(({ role, content }) => role === 'assistant' && typeof content === 'string')?.content ?? '';
+}
+
+function emptyTurn(action = 'reply') {
+  return { action, category: 'unknown', application: 'unknown', product: 0, answer: '' };
+}
+
+function inferFallbackTurn(input, state, facts) {
+  const products = state.products ?? [];
+  const referring = assentOrPrior.test(input.message);
+  if (products.length && referring) return { ...emptyTurn('details'), product: 1 };
+  if ((state.criteria || state.pending) && referring) return emptyTurn('search');
+  if (facts.category && (facts.application || !needsApplication.has(facts.category))) {
+    return emptyTurn('search');
+  }
+  if (facts.category) return emptyTurn('reply');
+  return null;
 }
 
 function catalogPaintColors(product) {
@@ -316,56 +509,177 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
   if (protectedRequest.test(input.message)) return buildCatalogReply(input, state, env, search);
 
   const original = input.original ?? input.message;
-  const facts = factsFrom(normalize(original.replace(/(?<!\p{L})beż(?!\p{L})/giu, 'beżowy')));
-  const exactSku = input.message.match(skuPattern)?.[0].toUpperCase() ?? null;
-  const position = selectedPosition(input.message);
-  const quoteCommand = quoteRequest.test(input.message);
-  const asksPrice = !quoteCommand && (priceQuestion.test(input.message) || priceRequest.test(input.message));
-  const wantsProduct = catalogRequest.test(input.message);
+  const text = normalize(original.replace(/(?<!\p{L})beż(?!\p{L})/giu, 'beżowy'));
+  const pl = input.lang !== 'en';
+  const products = state.products ?? [];
+  // Greetings / confusion: no catalog side effects, and do not repeat the same line forever.
+  if (socialOnly.test(text) || confusedOnly.test(text)) {
+    const previous = lastAssistantText(state);
+    const greet = clarification('greet', input.lang);
+    const ask = clarification('ask_goal', input.lang);
+    let turn = null;
+    try {
+      turn = await model(input, state);
+    } catch {
+      turn = null;
+    }
+    let output = advisorProse(turn?.answer);
+    if (!output) {
+      output = confusedOnly.test(text) ? ask
+        : (previous.includes('remontujesz') || previous.includes('renovating') || previous === greet ? ask : greet);
+    }
+    if (output === previous.trim()) output = ask;
+    return { intent: 'unclear', response: { output } };
+  }
+  // Questions about the current list (e.g. colours) must not trigger a blind new search.
+  // "inne kolory" is a catalog refine, not a coverage question about the current hits.
+  if (products.length && listMetaQuestion.test(text) && !catalogRequest.test(text) &&
+      !differentPaintColor.test(text) &&
+      !quoteRequest.test(text) && !listCostQuestion.test(text) && !listTotalRequest.test(text)) {
+    const stems = [...new Set([
+      ...colorStemsIn(text),
+      ...colorStemsIn(recentUserBlob(state)),
+    ])];
+    if (stems.length || /\bkolor\w*\b/.test(text)) {
+      return {
+        intent: 'detail',
+        response: { output: colorCoverageReply(products, stems, pl) },
+      };
+    }
+  }
+  const facts = factsFrom(text);
+  const exactSku = text.match(skuPattern)?.[0].toUpperCase() ?? null;
+  const position = selectedPosition(text);
+  const quoteCommand = quoteRequest.test(text);
+  const costIntent = listTotalRequest.test(text) || listCostQuestion.test(text) || quoteCommand ||
+    (/^(?:calosc|wszystk\w*|cala sume|all(?: of them)?)[.!? ]*$/.test(text));
+  const wantsListTotal = wantsExistingListTotal(text, facts, products, {
+    position, exactSku, costIntent, quantity: requestedQuantity(text),
+  });
+  if (wantsListTotal) {
+    const verified = await verifyCatalogProducts(products.slice(0, 5), search, env);
+    const quote = verified ? makeQuotes(verified, 1) : null;
+    state.pendingQuote = null;
+    if (!quote) {
+      return {
+        intent: 'quote',
+        response: {
+          output: pl
+            ? 'Nie udało się potwierdzić cen wszystkich pozycji z listy.'
+            : 'Could not verify prices for every item on the list.',
+        },
+      };
+    }
+    return {
+      intent: 'quote',
+      response: {
+        output: pl
+          ? `Netto za 1 j. katalogową każdej z ${quote.items.length} pozycji: **${quote.subtotal} PLN** (brutto **${quote.total} PLN**).`
+          : `Net for 1 catalog unit of each of ${quote.items.length} items: **${quote.subtotal} PLN** (gross **${quote.total} PLN**).`,
+        quote,
+      },
+    };
+  }
+  const asksPrice = !quoteCommand && !listCostQuestion.test(text) &&
+    (priceQuestion.test(text) || priceRequest.test(text));
+  const wantsProduct = catalogRequest.test(text);
   const pendingSearch = Boolean(state.pending?.category || state.pending?.terms?.length);
   const context = pendingSearch ? state.pending : state.criteria;
   const negativeColorPhrase = original.match(/\b(?:nie|bez)\s+(?:(?:farb\p{L}*|kolor\p{L}*|odcieni\p{L}*)\s+)?(\p{L}+(?:-\p{L}+)?)\b/iu);
   const rejectedColors = negativeColorPhrase ? paintColors(negativeColorPhrase[1]) : [];
   const requestedColors = paintColors(original).filter((color) => !rejectedColors.includes(color));
   const paintContext = facts.category === 'paint' || (!facts.category && context?.category === 'paint');
-  const wantsDifferentColor = paintContext && (differentPaintColor.test(input.message) || rejectedColors.length > 0);
+  const wantsDifferentColor = paintContext && (differentPaintColor.test(text) || rejectedColors.length > 0);
   const shadeTerm = paintContext && !requestedColors.length && !wantsDifferentColor
-    ? input.message.match(namedShade)?.[1]?.split('-').filter((term) => term.length >= 2 && term.length <= 40) ?? [] : [];
+    ? text.match(namedShade)?.[1]?.split('-').filter((term) => term.length >= 2 && term.length <= 40) ?? [] : [];
   const colorFollowup = paintContext && (wantsDifferentColor ||
-    (!facts.category && (shadeTerm.length || (requestedColors.length && (colorOnly.test(input.message) || wantsProduct)))));
-  const phrase = input.message.match(asksPrice ? namedPrice : namedSearch)?.[1];
-  const literalTerms = facts.category || colorFollowup || exactSku || !phrase || (position >= 0 && catalogReference.test(input.message))
+    (!facts.category && (shadeTerm.length || (requestedColors.length && (colorOnly.test(text) || wantsProduct)))));
+  const phrase = text.match(asksPrice ? namedPrice : namedSearch)?.[1];
+  const literalTerms = facts.category || colorFollowup || exactSku || !phrase || (position >= 0 && catalogReference.test(text))
     ? [] : checkedCatalogTerms(phrase);
   const followup = (context?.category || context?.terms?.length) && !facts.category && !exactSku && !literalTerms.length &&
-    ((facts.application && applicationAnswer.test(input.message)) ||
-      (facts.budget !== null && (facts.refinement || !state.pending || /^(?:do |maksymalnie )?\d/.test(input.message))) ||
+    ((facts.application && applicationAnswer.test(text)) ||
+      (facts.budget !== null && (facts.refinement || !state.pending || /^(?:do |maksymalnie )?\d/.test(text))) ||
       facts.cheaper || colorFollowup);
   const pendingPrice = asksPrice && !exactSku && !facts.category && !literalTerms.length && pendingSearch;
-  const explicitSearch = !quoteCommand && !asksPrice && (wantsProduct && facts.category ||
-    exactSku && (wantsProduct || normalize(exactSku) === input.message) || literalTerms.length ||
-    facts.category === 'paint' && (wantsDifferentColor || shadeTerm.length ||
-      requestedColors.length && paintingGoal.test(input.message)));
-  const directAction = asksPrice ? (exactSku || facts.category || pendingPrice || literalTerms.length ? 'search' : 'details') :
-    explicitSearch ? 'search' : !quoteCommand && followup ? (pendingSearch ? 'search' : 'refine') :
-      !quoteCommand && catalogReference.test(input.message) ? 'details' : null;
-  const turn = directAction
-    ? { action: directAction, category: 'unknown', application: 'unknown', product: 0, answer: '' }
-    : await model(input, state);
-  if (!turn) throw new Error('conversation_model_unavailable');
-  const pl = input.lang !== 'en';
+  const referringPrior = !quoteCommand && !wantsListTotal && !listCostQuestion.test(text) &&
+    (assentOrPrior.test(text) || shortPriorRef.test(text)) &&
+    !facts.category && !exactSku && !literalTerms.length;
+  // Cost wording must not block a new material search (“pomaluję pokój… ile to będzie kosztować?”).
+  const explicitSearch = !asksPrice && (
+    (wantsProduct && facts.category) ||
+    (facts.category && (facts.application || !needsApplication.has(facts.category))) ||
+    (facts.category && facts.application) ||
+    (exactSku && (wantsProduct || normalize(exactSku) === text)) ||
+    literalTerms.length > 0 ||
+    (facts.category === 'paint' && (wantsDifferentColor || shadeTerm.length ||
+      (requestedColors.length && paintingGoal.test(text))))
+  ) && (!quoteCommand || Boolean(facts.category) || literalTerms.length > 0 || Boolean(exactSku) ||
+    (facts.category === 'paint' && (requestedColors.length || wantsDifferentColor || shadeTerm.length)));
+  const directAction = asksPrice
+    ? (exactSku || facts.category || pendingPrice || literalTerms.length || products.length ? (exactSku || facts.category || pendingPrice || literalTerms.length ? 'search' : 'details') : null)
+    : referringPrior && products.length ? 'details'
+      : referringPrior && (state.criteria || state.pending) ? 'search'
+        : explicitSearch ? 'search'
+          : !quoteCommand && followup ? (pendingSearch ? 'search' : 'refine')
+            : !quoteCommand && catalogReference.test(text) ? 'details' : null;
+  let turn = directAction ? emptyTurn(directAction) : await model(input, state);
+  if (!turn) {
+    turn = inferFallbackTurn(input, state, facts);
+    if (!turn) throw new Error('conversation_model_unavailable');
+  }
+  // Model often replies with invented picks; prefer catalog when the need is already clear.
+  if (turn.action === 'reply' && (
+    (facts.category && (facts.application || !needsApplication.has(facts.category))) ||
+    (state.criteria && referringPrior) ||
+    (products.length && referringPrior)
+  )) {
+    turn = {
+      ...emptyTurn(products.length && referringPrior ? 'details' : 'search'),
+      product: products.length && referringPrior ? 1 : 0,
+    };
+  }
+  if (turn.action === 'details' && !turn.product && products.length && referringPrior) {
+    turn = { ...turn, product: 1 };
+  }
+  // Second chance only for clear “sum these” asks — never for a new renovation brief.
+  if (wantsExistingListTotal(text, facts, products, {
+    position, exactSku, costIntent, quantity: requestedQuantity(text),
+  }) && (turn.action === 'quote' || turn.action === 'reply' || turn.action === 'details')) {
+    const verified = await verifyCatalogProducts(products.slice(0, 5), search, env);
+    const quote = verified ? makeQuotes(verified, 1) : null;
+    state.pendingQuote = null;
+    if (quote) {
+      return {
+        intent: 'quote',
+        response: {
+          output: pl
+            ? `Netto za 1 j. katalogową każdej z ${quote.items.length} pozycji: **${quote.subtotal} PLN** (brutto **${quote.total} PLN**).`
+            : `Net for 1 catalog unit of each of ${quote.items.length} items: **${quote.subtotal} PLN** (gross **${quote.total} PLN**).`,
+          quote,
+        },
+      };
+    }
+  }
   const prose = advisorProse(turn.answer);
   const respond = (intent, verified = '', extra = {}, includeProse = true) => ({
     intent, response: { output: [includeProse && prose, verified].filter(Boolean).join('\n\n') ||
       (pl ? 'Co jeszcze mogę wyjaśnić w Twoim projekcie?' : 'What else can I explain about your project?'), ...extra },
   });
+  // Model chose quote without a user cost ask or an in-progress quote — clarify, don't dump totals.
+  if (turn.action === 'quote' && !costIntent && !state.pendingQuote && !requestedQuantity(text)) {
+    return respond('unclear',
+      pl ? 'Chodzi o sumę ostatnich pozycji z katalogu, czy o wycenę jednej z nich?'
+        : 'Do you want the total of the latest catalog hits, or a quote for one item?',
+      {}, false);
+  }
 
-  const products = state.products ?? [];
   const selected = exactSku ? products.find(({ sku }) => sku === exactSku) :
     position >= 0 ? products[position] :
     turn.product ? products[turn.product - 1] :
     products.find(({ sku }) => sku === (state.pendingQuote?.sku ?? state.selectedSku)) ??
-      (products.length === 1 ? products[0] : null);
-  const quantity = requestedQuantity(input.message) ??
+      (products.length === 1 || (products.length && referringPrior) ? products[0] : null);
+  const quantity = requestedQuantity(text) ??
     (state.pendingQuote && (exactSku || position >= 0) && !facts.technical ? state.pendingQuote.quantity : null);
   const quoteRequested = quoteCommand ||
     (state.pendingQuote && (quantity || turn.action === 'quote'));
@@ -389,15 +703,22 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
     if (asksPrice && position < 0 && !selected && products.length > 1) {
       return respond('detail', products.map((product) => '- ' + advisorProductLabel(product, pl)).join('\n'));
     }
-    if (!selected) return respond('detail', products.length
-      ? (pl ? 'Którą pozycję z ostatnich wyników masz na myśli?' : 'Which item from the last results do you mean?')
-      : (pl ? 'O który produkt chodzi? Podaj nazwę lub opisz, czego potrzebujesz.' :
-        'Which product do you mean? Give its name or tell me what you need.'), {}, false);
-    state.selectedSku = selected.sku;
-    const description = asksPrice ? '' : escapeMarkdown(selected.description ?? '');
-    const priceMissing = asksPrice && moneyToCents(selected.price) === null
-      ? (pl ? 'Katalog nie zawiera ceny tej pozycji.' : 'The catalog has no price for this item.') : '';
-    return respond('detail', [advisorProductLabel(selected, pl), description, priceMissing].filter(Boolean).join('\n\n'), {}, false);
+    if (!selected) {
+      if (state.criteria || state.pending || facts.category) {
+        turn = emptyTurn('search');
+      } else {
+        return respond('detail', products.length
+          ? (pl ? 'Którą pozycję z ostatnich wyników masz na myśli?' : 'Which item from the last results do you mean?')
+          : (pl ? 'O który produkt chodzi? Podaj nazwę lub opisz, czego potrzebujesz.' :
+            'Which product do you mean? Give its name or tell me what you need.'), {}, false);
+      }
+    } else {
+      state.selectedSku = selected.sku;
+      const description = asksPrice ? '' : escapeMarkdown(selected.description ?? '');
+      const priceMissing = asksPrice && moneyToCents(selected.price) === null
+        ? (pl ? 'Katalog nie zawiera ceny tej pozycji.' : 'The catalog has no price for this item.') : '';
+      return respond('detail', [advisorProductLabel(selected, pl), description, priceMissing].filter(Boolean).join('\n\n'), {}, false);
+    }
   }
   const adjustingPrevious = !exactSku && state.criteria && !state.pending && !facts.category &&
     (facts.cheaper || (facts.refinement && (facts.application || facts.budget !== null)));
@@ -412,7 +733,7 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
   const sameCategory = (state.criteria?.category ?? null) === (category ?? null);
   const lastCategory = !exactSku && !freshGeneric && sameCategory &&
     ((category && (explicitSearch || asksPrice)) || action === 'refine') ? state.criteria : null;
-  const indoorWallPaint = category === 'paint' && wallPaint.test(input.message) ? 'indoor' : null;
+  const indoorWallPaint = category === 'paint' && wallPaint.test(text) ? 'indoor' : null;
   const application = facts.application ?? indoorWallPaint ?? saved?.application ?? lastCategory?.application ??
     (turn.application === 'unknown' ? null : turn.application);
   const invalidBudget = facts.unknownBudget ||
@@ -431,12 +752,27 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
   const modelTerms = !category ? checkedCatalogTerms(turn.keywords) : [];
   const baseTerms = freshGeneric ? literalTerms :
     savedTerms?.length ? savedTerms : lastCategory?.terms ?? categoryTerms[category] ?? modelTerms;
-  const inheritedColors = category === 'paint' ? (context?.category === 'paint' ?
-    context.terms?.filter(isPaintColorTerm) ?? rememberedColors : rememberedColors) : [];
+  const askedColors = colorStemsIn(text);
+  const preferSurface = {
+    wallSurface: facts.wallSurface || Boolean(saved?.wallSurface) || Boolean(lastCategory?.wallSurface),
+    floorOrIndustrial: facts.floorOrIndustrial || Boolean(saved?.floorOrIndustrial)
+      || Boolean(lastCategory?.floorOrIndustrial),
+  };
+  const preferTerms = catalogPreferTerms(category, preferSurface);
+  const inheritedColors = category === 'paint' ? (context?.category === 'paint'
+    ? context.terms?.filter(isPaintColorTerm) ?? rememberedColors : rememberedColors) : [];
   const changeColor = category === 'paint' && (requestedColors.length > 0 || wantsDifferentColor || shadeTerm.length > 0);
+  // Several colours must not AND in FTS; keep a single colour / shade as a catalog term.
+  const multiColorRequest = requestedColors.length > 1;
+  const colorTerms = category === 'paint'
+    ? (changeColor
+      ? (multiColorRequest ? [] : [...requestedColors, ...shadeTerm])
+      : rememberedColors)
+    : [];
   const terms = [...new Set([
     ...(changeColor ? baseTerms.filter((term) => !isPaintColorTerm(term) && !context?.shadeTerms?.includes(term)) : baseTerms),
-    ...(category === 'paint' ? (changeColor ? [...requestedColors, ...shadeTerm] : rememberedColors) : []),
+    ...colorTerms,
+    ...preferTerms,
   ])];
   let excludedColors = [];
   if (category === 'paint') {
@@ -449,18 +785,30 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
   }
   const rememberedBudget = saved?.maxPriceCents ?? lastCategory?.maxPriceCents ?? null;
   if (action === 'reply') {
-    if (!facts.ambiguousApplication && !invalidBudget &&
-        (unsupportedConstraint || facts.budget !== null || facts.application || facts.category || modelTerms.length)) {
-      state.pending = { category, terms, application, maxPriceCents: facts.budget ?? rememberedBudget,
-        unverifiedRequirement: unsupportedConstraint || Boolean(saved?.unverifiedRequirement) };
+    // If we already know enough to search, never leave the user with free-form model advice.
+    if (!unsupportedConstraint && !invalidBudget && !facts.ambiguousApplication && !facts.ambiguousCategory &&
+        category && terms.length && (application || !needsApplication.has(category))) {
+      // fall through to search below
+    } else {
+      if (!facts.ambiguousApplication && !invalidBudget &&
+          (unsupportedConstraint || facts.budget !== null || facts.application || facts.category || modelTerms.length)) {
+        state.pending = { category, terms, application, maxPriceCents: facts.budget ?? rememberedBudget,
+          wallSurface: facts.wallSurface || Boolean(saved?.wallSurface),
+          floorOrIndustrial: facts.floorOrIndustrial || Boolean(saved?.floorOrIndustrial),
+          unverifiedRequirement: unsupportedConstraint || Boolean(saved?.unverifiedRequirement) };
+      }
+      return respond('unclear', '', {}, true);
     }
-    return respond('unclear');
   }
-  if (action !== 'search' && action !== 'refine') return respond('unclear');
+  const effectiveAction = action === 'reply' ? 'search' : action;
+  if (effectiveAction !== 'search' && effectiveAction !== 'refine') return respond('unclear');
   if (unsupportedConstraint || saved?.unverifiedRequirement || facts.ambiguousApplication ||
       invalidBudget || facts.ambiguousCategory) {
     if (unsupportedConstraint) state.pending = { category, terms, application,
-      maxPriceCents: facts.budget ?? rememberedBudget, unverifiedRequirement: true };
+      maxPriceCents: facts.budget ?? rememberedBudget,
+      wallSurface: facts.wallSurface || Boolean(saved?.wallSurface),
+      floorOrIndustrial: facts.floorOrIndustrial || Boolean(saved?.floorOrIndustrial),
+      unverifiedRequirement: true };
     return respond('unclear', pl ? 'Katalog nie pozwala potwierdzić tak opisanego warunku. Doprecyzuj, który parametr mam sprawdzić.' :
       'The catalog cannot verify that condition. Please clarify the requirement.', {}, false);
   }
@@ -469,16 +817,35 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
     return respond('unclear', pl ? 'Podaj budżet albo wskaż produkt, do którego mam porównać cenę.' :
       'Tell me your budget or which product price to compare against.');
   }
-  if (!exactSku && (!terms.length || (!directAction && !application && needsApplication.has(category)))) {
-    state.pending = { category, terms, application, maxPriceCents: facts.budget ?? rememberedBudget };
+  if (!exactSku && (!terms.length || (!directAction && !application && needsApplication.has(category) && effectiveAction === 'search'))) {
+    state.pending = {
+      category, terms, application, maxPriceCents: facts.budget ?? rememberedBudget,
+      wallSurface: facts.wallSurface || Boolean(saved?.wallSurface),
+      floorOrIndustrial: facts.floorOrIndustrial || Boolean(saved?.floorOrIndustrial),
+    };
     return respond('unclear', terms.length ? clarification('ask_application', input.lang, category) :
       clarification('ask_product', input.lang), {}, false);
   }
   const maxPriceCents = facts.budget ?? (referencePrice ? Math.min(referencePrice - 1, rememberedBudget ?? Infinity) :
     rememberedBudget);
-  const criteria = { terms: exactSku ? [] : terms, sku: exactSku, application, maxPriceCents, category };
+  const surfaceFacts = {
+    ...facts,
+    wallSurface: preferSurface.wallSurface,
+    floorOrIndustrial: preferSurface.floorOrIndustrial,
+  };
+  const excludeTerms = catalogExclusions(category, surfaceFacts);
+  const criteria = {
+    terms: exactSku ? [] : terms,
+    sku: exactSku,
+    application,
+    maxPriceCents,
+    category,
+    excludeTerms,
+    wallSurface: surfaceFacts.wallSurface,
+    floorOrIndustrial: surfaceFacts.floorOrIndustrial,
+  };
   let results = await search(criteria, env);
-  if (!results.length && directAction && !exactSku && !category && pl) {
+  if (!results.length && !exactSku && !category && pl) {
     const variants = polishTermVariants(terms);
     if (variants.some((term, index) => term !== terms[index])) {
       results = await search({ ...criteria, terms: variants }, env);
@@ -486,7 +853,6 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
   }
   const requiredColors = category === 'paint' ? terms.filter(isPaintColorTerm) : [];
   if (!results.length && !exactSku && requiredColors.length) {
-    // Let approved catalog labels such as "biel" match a request for "biała".
     const colorlessTerms = terms.filter((term) => !isPaintColorTerm(term));
     if (colorlessTerms.length) results = await search({ ...criteria, terms: colorlessTerms }, env);
   }
@@ -498,20 +864,45 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
     });
   }
   const shadeTerms = changeColor ? shadeTerm : saved?.shadeTerms ?? lastCategory?.shadeTerms ?? [];
-  Object.assign(state, { criteria: {
-    ...criteria, ...(excludedColors.length ? { excludedColors } : {}), ...(shadeTerms.length ? { shadeTerms } : {}),
-  },
-    products: results, selectedSku: null, pending: null, pendingQuote: null });
+  Object.assign(state, {
+    criteria: {
+      ...criteria,
+      ...(excludedColors.length ? { excludedColors } : {}),
+      ...(shadeTerms.length ? { shadeTerms } : {}),
+    },
+    products: results, selectedSku: null, pending: null, pendingQuote: null,
+  });
   const noMatch = category === 'paint' && (requiredColors.length || wantsDifferentColor || excludedColors.length || shadeTerms.length)
     ? (pl ? 'Nie znalazłem w katalogu farby w pasującym kolorze.' : 'I could not find paint in a matching color in the catalog.')
     : (pl ? 'Brak produktów spełniających te warunki w katalogu.' : 'No catalog products meet these conditions.');
   const catalog = results.length
     ? results.map((product) => '- ' + advisorProductLabel(product, pl)).join('\n')
     : noMatch;
-  return respond(action, catalog, {}, false);
+  // “Ile to będzie kosztować?” with room area → indicative litres/packs quote, not a bare list.
+  if (costIntent && results.length && category === 'paint') {
+    const floorM2 = roomFloorM2(text);
+    if (floorM2) {
+      const colorSlots = Math.max(1, Math.min(3, requestedColors.length || askedColors.length || 1));
+      const estimated = estimatePaintJob(results, floorM2, colorSlots, pl);
+      if (estimated) {
+        state.selectedSku = estimated.quote.items[0]?.sku ?? null;
+        return {
+          intent: 'quote',
+          response: { output: [catalog, estimated.note].filter(Boolean).join('\n\n'), quote: estimated.quote },
+        };
+      }
+    }
+    if (!floorM2) {
+      const hint = pl
+        ? 'Podaj powierzchnię pokoju w m², żebym mógł oszacować litraż i kwotę.'
+        : 'Give the room area in m² so I can estimate litres and a total.';
+      return respond(effectiveAction, [catalog, hint].join('\n\n'), {}, false);
+    }
+  }
+  return respond(effectiveAction, catalog, {}, false);
 }
 
-export async function handleCatalogChat(request, observeAfterResponse, env = process.env) {
+export async function handleCatalogChat(request, env = process.env) {
   const config = appOrigin(env);
   if (!config || !['advisor', 'catalog'].includes(env.SMARTOFFER_CHAT_MODE)) {
     return json({ error: 'Czat jest niedostępny.' }, 503);
@@ -521,6 +912,7 @@ export async function handleCatalogChat(request, observeAfterResponse, env = pro
   }
   let session;
   let claim;
+  let lang = 'pl';
   try {
     session = await currentSession(request, config.local, env);
     if (!session) return json({ error: 'Zaloguj się.' }, 401);
@@ -537,6 +929,7 @@ export async function handleCatalogChat(request, observeAfterResponse, env = pro
 
     const input = await readInput(request);
     if (input.status) return json({ error: 'Nieprawidłowa wiadomość.' }, input.status);
+    lang = input.lang;
     if (!await consumeLimit(`chat:account:${session.username}`, 20, 60, env)) return rateLimited();
     if (!await consumeLimit(`chat:daily:${session.username}`, 200, 86400, env)) {
       return rateLimited('Dzienny limit zapytań został wykorzystany.', 3600);
@@ -546,40 +939,39 @@ export async function handleCatalogChat(request, observeAfterResponse, env = pro
     if (!claim) return json({ error: 'Poprzednie zapytanie jest w toku.' }, 409);
 
     const state = { criteria: null, products: [], messages: [], quote: null, ...claim.state };
-    const hasPreviousSearch = state.criteria !== null;
     const reply = env.SMARTOFFER_CHAT_MODE === 'advisor' ? buildAdvisorReply : buildCatalogReply;
-    const result = await reply(input, state, env);
-    if (result.intent !== 'restricted') {
-      state.messages = [...state.messages, { role: 'user', content: input.original },
-        { role: 'assistant', content: result.response.output }].slice(-20);
-    }
+    const result = await runGatedChat(input, state, env, reply);
+    // Builders may have provisionally updated products/criteria. A denied turn
+    // releases the lease in finally and never writes those changes (or the quote).
+    if (result.intent === 'restricted') return json(result.response);
+    state.messages = [...state.messages, { role: 'user', content: input.original },
+      { role: 'assistant', content: result.response.output }].slice(-20);
     state.quote = result.response.quote ?? state.quote;
     if (!await finishConversation(session, claim.lease, state, env)) {
       return json({ error: 'Rozmowa zmieniła się. Spróbuj ponownie.' }, 409);
     }
     claim = null;
-    if (env.SMARTOFFER_JEV_MODE === 'shadow' && env.TYPESAFE_API_KEY && observeAfterResponse &&
-        eligibleForObservation(input.original, result.intent)) {
-      observeAfterResponse(async () => {
-        try {
-          if (await consumeLimit('jev:all', 60, 3600, env)) {
-            await observeJev(input.original, result.intent, env, { hasPreviousSearch });
-          }
-        } catch {
-          console.info('[jev-shadow]', { status: 'unavailable' });
-        }
-      });
-    }
     return json(result.response);
   } catch (error) {
+    if (error?.message === 'jev_unavailable') {
+      return json({ error: lang === 'en'
+        ? 'The Jev gateway is unavailable. This message was not saved.'
+        : 'Bramka Jev jest niedostępna. Wiadomość nie została zapisana.' }, 503);
+    }
+    console.error('[catalog-chat]', error?.message || error, error?.stack);
     if (error instanceof ConversationModelOffline) {
       return json({ error: config.local
         ? 'Lokalny model rozmowy nie jest uruchomiony. Włącz usługę modelu przed wysłaniem wiadomości.'
         : 'Usługa rozmowy jest niedostępna.' }, 503);
     }
-    return json({ error: error?.message === 'conversation_model_unavailable'
-      ? 'Model rozmowy jest chwilowo niedostępny. Spróbuj ponownie za chwilę.'
-      : 'Czat jest chwilowo niedostępny.' }, 503);
+    if (error?.message === 'conversation_model_unavailable') {
+      return json({ error: 'Model rozmowy jest chwilowo niedostępny. Spróbuj ponownie za chwilę.' }, 503);
+    }
+    if (error?.message === 'Catalog MCP unavailable') {
+      return json({ error: lang === 'en' ? 'Catalog search is temporarily unavailable.'
+        : 'Nie udało się przeszukać katalogu. Spróbuj ponownie za chwilę.' }, 503);
+    }
+    return json({ error: 'Czat jest chwilowo niedostępny.' }, 503);
   } finally {
     if (claim) await releaseConversation(session, claim.lease, env).catch(() => {});
   }

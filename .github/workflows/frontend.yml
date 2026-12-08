@@ -45,16 +45,37 @@ jobs:
 
   local-integration:
     runs-on: ubuntu-latest
+    env:
+      COMPOSE_PROJECT_NAME: smartoffer-ci-security-${{ github.run_id }}-${{ github.run_attempt }}
+      COMPOSE_FILE: docker-compose.security-test.yml
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-node@v4
       with:
         node-version: '24.x'
-    - name: Start security and demo stacks
-      env:
-        SMARTOFFER_CHAT_MODE: catalog
-      run: |
-        docker compose -p smartoffer-ci-security -f docker-compose.security-test.yml up -d --wait --wait-timeout 120
-        docker compose -p smartoffer-ci-demo -f docker-compose.local.yml up -d --build --wait --wait-timeout 120
-    - name: Verify the API permissions and demo conversation
-      run: node --test tests/security/postgrest.integration.test.mjs tests/demo.integration.test.mjs
+    - name: Start isolated security stack
+      run: docker compose up -d --wait --wait-timeout 120
+    - name: Verify API permissions
+      run: node --test tests/security/postgrest.integration.test.mjs
+    - if: always()
+      run: docker compose down --volumes --remove-orphans
+
+  demo-integration:
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE_PROJECT_NAME: smartoffer-ci-demo-${{ github.run_id }}-${{ github.run_attempt }}
+      COMPOSE_FILE: docker-compose.local.yml:tests/compose.demo-ci.yml
+      SMARTOFFER_TEST_PORT: '3310'
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '24.x'
+    - name: Build and start Next, catalog MCP, PostgREST and PostgreSQL
+      run: docker compose up -d --build --wait --wait-timeout 120
+    - name: Verify gated conversations and persisted quotes
+      run: node --test tests/demo.integration.test.mjs
+    - if: failure()
+      run: docker compose logs --no-color --tail=80
+    - if: always()
+      run: docker compose down --volumes --remove-orphans

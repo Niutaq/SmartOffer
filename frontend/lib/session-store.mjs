@@ -3,8 +3,9 @@ import pg from 'pg';
 
 const TOKEN_TTL_SECONDS = 8 * 60 * 60;
 const CONVERSATION_IDLE_MINUTES = 30;
-// Includes one model request, one catalog call and persisting the result.
-const ADVISOR_LEASE_SECONDS = 75;
+// Includes both Jev checks (5s each) and either the model (60s) plus
+// search/refinement, or rechecking up to five SKUs via MCP (20s each).
+const ADVISOR_LEASE_SECONDS = 125;
 const CONNECT_TIMEOUT_MS = 1500;
 const QUERY_TIMEOUT_MS = 3000;
 let pool;
@@ -104,7 +105,7 @@ export async function revokeSession(request, local, env) {
 
 export async function claimConversation(session, env) {
   const lease = randomUUID();
-  const leaseSeconds = env.SMARTOFFER_CHAT_MODE === 'advisor' ? ADVISOR_LEASE_SECONDS : 20;
+  const leaseSeconds = env.SMARTOFFER_CHAT_MODE === 'advisor' ? ADVISOR_LEASE_SECONDS : 40;
   const { rows } = await db(env).query(`
     INSERT INTO smartoffer_auth.conversations AS previous (username, lease_id, lease_until)
     SELECT $1, $2, now() + $5::integer * interval '1 second'

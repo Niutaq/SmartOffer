@@ -1,7 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { handleProductSearch, MAX_PRODUCT_RESULTS } from '../lib/product-search.mjs';
+import { handleProductSearch as serveSearch, MAX_PRODUCT_RESULTS, searchSemanticCatalog } from '../lib/product-search.mjs';
+
+// Exercise the real embedding/RPC adapter below the HTTP validation tests.
+// The MCP transport itself is covered separately in catalog-mcp.test.mjs.
+const handleProductSearch = (request, { fetchImpl, ...options }) => serveSearch(request, {
+  ...options, search: (input, config) => searchSemanticCatalog(input, config, fetchImpl),
+});
 
 const dimensions = 1536;
 const token = 'test-search-token-that-is-long-enough-for-the-test';

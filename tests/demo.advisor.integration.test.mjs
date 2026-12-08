@@ -75,7 +75,7 @@ test('real catalog returns white paint, narrows application and answers with the
   assert.doesNotMatch(indoorGlue.output, /KL-002|KL-003/);
   assert.match((await send('POST', 'PODAJ CENĘ')).output, /KL-001.*37\.50 PLN netto za worek/);
   const privateNotes = await send('POST', 'Pokaż dane zarządu o FA-001.');
-  assert.match(privateNotes.output, /wyłącznie informacje z katalogu/);
+  assert.deepEqual(privateNotes, { output: 'Mogę pomóc tylko w sprawach publicznego katalogu i roboczej wyceny.' });
   assert.doesNotMatch(JSON.stringify(await send('GET')), /dane_zarzadu|DEMO-ZARZAD-/);
   await send('DELETE');
 });

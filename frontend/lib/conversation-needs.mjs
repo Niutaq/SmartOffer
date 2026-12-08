@@ -8,24 +8,27 @@ export const categoryTerms = Object.freeze({
 
 const locationPatterns = {
   outdoor: /\b(balkon\w*|taras\w*|elewacj\w*|zewnatrz|zewnetrzn\w*|ogrod\w*|outdoor|outside|balcony|patio)\b/,
-  indoor: /\b(wewnatrz|wnetrz\w*|wewnetrzn\w*|lazien\w*|kuchn\w*|salon\w*|pokoj\w*|pokoju|indoor|indoors|bathroom|kitchen)\b/,
+  indoor: /\b(wewnatrz|wnetrz\w*|wewnetrzn\w*|lazien\w*|kuchn\w*|salon\w*|pokoj\w*|pokoju|rooms?|indoor|indoors|bathroom|kitchen|bedroom|hallway)\b/,
 };
 export const needsApplication = new Set(['tile_adhesive', 'grout', 'paint']);
 const categoryPatterns = {
   grout: /\b(fug\w*|spoin\w*|szczelin\w*|grout)\b/,
   primer: /\b(grunt\w*|primer|przygotow\w+.{0,70}(?:malow\w*|farb\w*))\b/,
-  paint: /\b(farb\w*|(?:po|od|prze)?malow\w*|odswiez\w*\s+(?:kolor|scian\w*)|paint\w*)\b/,
+  paint: /\b(farb\w*|(?:po|od|prze)?mal(?:ow|uj)\w*|odswiez\w*\s+(?:kolor|scian\w*)|paint\w*)\b/,
   tile_adhesive: /\b(klej\w*|przykle\w*|wykle\w*|odpad\w*|odkle\w*|poloz\w*|uloz\w*|uklad\w*|lay|attach|fix)\b/,
   insulation: /\b(ociepl\w*|izolacj\w*|izolacyjn\w*|insulat\w*)\b/,
 };
 const tileCue = /\b(plyt(?:k|e)[a-z]*|gres\w*|kafel\w*|kafl\w*|tiles?)\b/;
 const budgetPattern = /\b(?:do|maks(?:ymalnie)?|max|najwyzej|under|up to|budzet(?: do)?)\s+(\d{1,7}(?:[.,]\d{1,2})?)(?![\d.,-])(?:\s*(?:zl|pln)\b)?\b/;
 const unsupported = /\b(hydroizol\w*|membran\w*|uszczeln\w*|certyfikat\w*|atest\w*|wodoodporn\w*|wodoszczeln\w*|drewno|drewnian\w*|metal\w*|siliko\w*|cement\w*|bruzd\w*|szpachl\w*|tapet\w*|waterproof\w*)\b/;
-const tooSpecific = /\b\d+(?:[.,]\d+)?\s*(?:mm|cm|m2|m²|kg|%)\b/;
+// Room area like "3m x 5m" / "15 m2" is project context, not a hard product constraint.
+const tooSpecific = /\b\d+(?:[.,]\d+)?\s*(?:mm|cm|kg|%)\b/;
 const requiredFeature = /\b(?:musi|musza|koniecznie|obowiazkowo|wymagam|must|mandatory)\b/;
 const exclusion = /\b(?:bez|without|nie chce|nie potrzebuje|nie do|not for)\b/;
 const refinement = /\b(taniej|tansz\w*|jednak|zamiast|za to|moze do|a cos|under|instead|cheaper|less expensive)\b/;
 const cheaper = /\b(taniej|tansz\w*|cheaper|less expensive)\b/;
+const wallSurface = /\b(pokoj\w*|scian\w*|sufit\w*|salon\w*|kuchn\w*|lazien\w*|wnetrz\w*|room|wall\w*|ceiling)\b/;
+const floorOrIndustrial = /\b(beton\w*|garaz\w*|hala\w*|podlog\w*|posadzk\w*|antypo\w*|podjazd\w*|warehouse|garage|concrete|floor\w*)\b/;
 const writtenPrices = {
   dwudziestu: 20, dwadziescia: 20, trzydziestu: 30, trzydziesci: 30,
   czterdziestu: 40, czterdziesci: 40, piecdziesieciu: 50, piecdziesiat: 50,
@@ -66,7 +69,25 @@ export function factsFrom(message) {
     productMention: tileCue.test(message),
     refinement: refinement.test(message),
     cheaper: cheaper.test(message),
+    wallSurface: wallSurface.test(message),
+    floorOrIndustrial: floorOrIndustrial.test(message),
   };
+}
+
+/** Catalog tokens to drop for mismatched surfaces (general, not SKU-specific). */
+export function catalogExclusions(category, facts) {
+  // Prefer exact floor/industrial tokens. Prefix "beton" would also kill wall paints
+  // whose descriptions mention concrete substrates (betonowe/beton).
+  if (category === 'paint' && facts.wallSurface && !facts.floorOrIndustrial) {
+    return ['antyposlizgowa', 'betonu', 'betonowych', 'posadzk', 'garaz'];
+  }
+  return [];
+}
+
+/** Extra FTS terms that steer wall-paint searches toward ścian/sufit hits. */
+export function catalogPreferTerms(category, facts) {
+  if (category === 'paint' && facts.wallSurface && !facts.floorOrIndustrial) return ['scian'];
+  return [];
 }
 
 export function resolveNeeds(facts, state, modelPlan = null) {

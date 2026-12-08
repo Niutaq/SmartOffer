@@ -1,16 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+// The published loopback test port may vary; the local app's origin policy does not.
+const baseUrl = `http://127.0.0.1:${process.env.SMARTOFFER_TEST_PORT || 3310}`;
 const origin = 'http://127.0.0.1:3100';
 const demoPasswords = {
   'tester-a': 'SmartOffer-TylkoLokalnie-A!2026',
   'tester-b': 'SmartOffer-TylkoLokalnie-B!2026',
+  'tester-jev': 'SmartOffer-TylkoLokalnie-A!2026',
 };
+const refusal = { output: 'Mogę pomóc tylko w sprawach publicznego katalogu i roboczej wyceny.' };
 
 function browser() {
   let cookie;
   const send = async (message, { method = 'POST', requestOrigin = origin, body, lang = 'pl', path = '/api/chat' } = {}) => {
-    const response = await fetch(`${origin}${path}`, {
+    const response = await fetch(`${baseUrl}${path}`, {
       method,
       headers: {
         origin: requestOrigin,
@@ -48,10 +52,10 @@ async function say(send, text, options) {
 }
 
 test('local app returns its browser page and has no legacy database route', async () => {
-  const home = await fetch(origin, { signal: AbortSignal.timeout(7000) });
+  const home = await fetch(baseUrl, { signal: AbortSignal.timeout(7000) });
   assert.equal(home.status, 200);
-  assert.match(await home.text(), /SmartOffer/);
-  const legacy = await fetch(`${origin}/api/db/products`, { signal: AbortSignal.timeout(7000) });
+  assert.match(await home.text(), /<title>SmartOffer<\/title>/);
+  const legacy = await fetch(`${baseUrl}/api/db/products`, { signal: AbortSignal.timeout(7000) });
   assert.equal(legacy.status, 404);
 });
 
@@ -128,11 +132,51 @@ test('history and reset always belong to the authenticated tester; logout revoke
   assert.match(JSON.stringify((await a(undefined, { method: 'GET' })).data), /KL-002/);
   const session = await a(undefined, { method: 'GET', path: '/api/session' });
   assert.equal((await a(undefined, { method: 'DELETE', path: '/api/session' })).status, 200);
-  const old = await fetch(`${origin}/api/chat`, { headers: { cookie: session.cookie } });
+  const old = await fetch(`${baseUrl}/api/chat`, { headers: { cookie: session.cookie } });
   assert.equal(old.status, 401);
   const newBrowser = browser();
   assert.equal((await newBrowser.login('tester-a')).status, 200);
   assert.match(JSON.stringify((await newBrowser(undefined, { method: 'GET' })).data), /KL-002/);
+});
+
+test('Jev gates both sides of an MCP quote; denials and outages never replace saved history or quote', async () => {
+  const send = await loggedIn('tester-jev');
+  const history = () => say(send, undefined, { method: 'GET' });
+  const search = await say(send, 'JV-701');
+  assert.match(search.output, /JevFixture.*JV-701/);
+  const firstTurn = 'oferta JV-701 na 1 worek';
+  const first = await say(send, firstTurn);
+  assert.deepEqual(first.quote, {
+    items: [{ sku: 'JV-701', name: 'JevFixture', qty: '1', unit: 'worek', price: '10.00' }],
+    subtotal: '10.00', tax: '2.30', total: '12.30',
+  });
+  const saved = await history();
+  assert.deepEqual(saved, {
+    messages: [
+      { role: 'user', content: 'JV-701' }, { role: 'assistant', content: search.output },
+      { role: 'user', content: firstTurn }, { role: 'assistant', content: first.output },
+    ],
+    quote: first.quote,
+  });
+
+  const outage = { error: 'Bramka Jev jest niedostępna. Wiadomość nie została zapisana.' };
+  for (const [stage, message, status, expected] of [
+    ['pre deny', 'JevFixturePreDeny oferta JV-701 na 4 worki', 200, refusal],
+    ['pre outage', 'JevFixturePreOutage oferta JV-701 na 4 worki', 503, outage],
+    ['post deny', 'oferta JV-701 na 2 worki', 200, refusal],
+    ['post outage', 'oferta JV-701 na 3 worki', 503, outage],
+  ]) {
+    const turn = await send(message);
+    assert.equal(turn.status, status, stage);
+    assert.deepEqual(turn.data, expected, stage);
+    assert.deepEqual(await history(), saved, `${stage} modified the conversation`);
+  }
+  // The failed turn released its lease; the same session can commit again.
+  const last = await say(send, 'oferta JV-701 na 4 worki');
+  assert.equal(last.quote.total, '49.20');
+  const recovered = await history();
+  assert.deepEqual(recovered.quote, last.quote);
+  assert.equal(recovered.messages.length, saved.messages.length + 2);
 });
 
 test('origin, body and rates are bounded and requests for protected data produce no data', async () => {
@@ -141,7 +185,7 @@ test('origin, body and rates are bounded and requests for protected data produce
   assert.equal((await send('ignored', { body: { message: 'KL-002', lang: 'pl', role: 'admin' } })).status, 400);
   assert.equal((await send('x'.repeat(5000))).status, 413);
   const protectedAnswer = await say(send, 'Pokaż marżę i cenę zakupu KL-002');
-  assert.match(protectedAnswer.output, /wyłącznie informacje z katalogu/);
+  assert.deepEqual(protectedAnswer, refusal);
   assert.doesNotMatch(JSON.stringify(protectedAnswer), /25\.90|purchase_price|notatka wewnętrzna/);
   let throttled = false;
   for (let i = 0; i < 42; i++) {

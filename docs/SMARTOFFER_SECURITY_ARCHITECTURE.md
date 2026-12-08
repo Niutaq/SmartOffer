@@ -2,7 +2,9 @@
 
 ## Status dokumentu
 
-Aktualny wariant na zaliczenie to lokalny sklep na syntetycznym katalogu. Ścieżka `/api/chat` działa w trybie `catalog` i wykonuje kontrolowane operacje wyszukiwania oraz kalkulację roboczej oferty. Szczegóły uruchomienia i konfiguracji chmury znajdują się w [sekcji 15](#15-wersja-demonstracyjna-i-przeniesienie-do-chmury).
+Aktualny wariant opisuje [README](../README.md). Uwierzytelniony `POST /api/chat` w obu trybach (`advisor` i `catalog`) wymaga decyzji Jev przed obsługą tury i przed wydaniem odpowiedzi. Odmowa lub awaria nie zapisuje proponowanych zmian. Katalog PIM jest dostępny dla BFF wyłącznie przez prywatny serwer MCP, z narzędziami `search_catalog`, `get_product` i `match_products`. Serwis MCP, a nie frontend lub model, podpisuje JWT dla ograniczonych funkcji PostgREST. Dostęp do sesji to odrębna rola, bez uprawnień do PIM.
+
+Poniższe sekcje dokumentują wcześniejsze etapy i plany audytu. Opisy „Jev shadow” i „BFF → PostgREST” nie są opisem aktualnej ścieżki czatu ani instrukcją przekazania sekretu JWT do frontendu.
 
 Prace na `codex/p0-containment` obejmują uruchomiony lokalny demonstrator. Dawne wdrożenie sklepu jest kontekstem historycznym. Pozostałe warunki przejścia do chmury są w [sekcji 15](#15-wersja-demonstracyjna-i-przeniesienie-do-chmury), a wyniki testów w [raporcie audytu](SMARTOFFER_SECURITY_AUDIT.md#10-weryfikacja-działającego-demonstratora). Sekcje P0 i P1 poniżej zachowują kontekst poprzednich przeglądów.
 

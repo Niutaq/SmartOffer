@@ -25,9 +25,12 @@ test('ordinary conversation uses the model wording and does not search automatic
   session.messages = [{ role: 'user', content: input.original }, { role: 'assistant', content: first.response.output }];
   const second = await buildAdvisorReply(user('stare kafle sa juz zdjete'), session, {},
     async (criteria) => {
-      assert.deepEqual(criteria, {
-        terms: ['klej', 'plytek'], sku: null, application: 'outdoor', maxPriceCents: 6000, category: 'tile_adhesive',
-      });
+      assert.deepEqual(criteria.terms, ['klej', 'plytek']);
+      assert.equal(criteria.sku, null);
+      assert.equal(criteria.application, 'outdoor');
+      assert.equal(criteria.maxPriceCents, 6000);
+      assert.equal(criteria.category, 'tile_adhesive');
+      assert.deepEqual(criteria.excludeTerms, []);
       return [bag];
     },
     async (_, context) => {
@@ -61,30 +64,43 @@ test('a budget refinement retains the earlier category and application despite a
     }, async () => turn({ action: 'search', category: 'paint', application: 'indoor' }));
 });
 
+test('room paint search steers to wall hits and excludes floor/concrete paints', async () => {
+  const session = state();
+  await buildAdvisorReply(user('chcialbym pomalowac pokoj 20m2 bialo'), session, {}, async (criteria) => {
+    assert.deepEqual(criteria.terms, ['farba', 'biala', 'scian']);
+    assert.equal(criteria.application, 'indoor');
+    assert.deepEqual(criteria.excludeTerms, ['antyposlizgowa', 'betonu', 'betonowych', 'posadzk', 'garaz']);
+    return [{ sku: 'FA-WALL', name: 'Farba scienna', price: '40.00', unit: 'szt.', vatBasisPoints: 2300, application: 'indoor' }];
+  }, forbidden);
+});
+
 test('a direct request for white wall paint queries the catalog with color and indoor filters', async () => {
   const session = { ...state(), pending: { category: 'tile_adhesive', unverifiedRequirement: true } };
   const result = await buildAdvisorReply(user('znajdz mi biala farbe do sciany'), session, {},
     async (criteria) => {
-      assert.deepEqual(criteria, {
-        terms: ['farba', 'biala'], sku: null, application: 'indoor', maxPriceCents: null, category: 'paint',
-      });
+      assert.deepEqual(criteria.terms, ['farba', 'biala', 'scian']);
+      assert.equal(criteria.sku, null);
+      assert.equal(criteria.application, 'indoor');
+      assert.equal(criteria.maxPriceCents, null);
+      assert.equal(criteria.category, 'paint');
+      assert.ok(criteria.excludeTerms.includes('antyposlizgowa'));
       return [{ sku: 'FA-001', name: 'Farba do ścian Mleczna Biel', price: '44.90' }];
     }, forbidden);
   assert.match(result.response.output, /FA-001.*44\.90 PLN/);
 });
 
-test('a white-and-beige room request cannot return plain white paint', async () => {
+test('a white-and-beige room request does not AND both colours into FTS', async () => {
   const white = { sku: 'FA-001', name: 'Farba Mleczna Biel', description: 'Biała do wnętrz', price: '44.90' };
+  const beige = { sku: 'FA-009', name: 'Farba Beżowa', description: 'Beżowa do wnętrz', price: '48.00' };
   const session = { ...state(), criteria: { category: 'paint', application: 'indoor', terms: ['farba', 'biala'] },
     products: [white] };
   const result = await buildAdvisorReply(user('chcialbym pomalowac pokoj 3m x 5m, na bialo-bezowo'), session, {},
     async (criteria) => {
-      assert.deepEqual(criteria.terms, ['farba', 'biala', 'bezowa']);
+      assert.deepEqual(criteria.terms, ['farba', 'scian']);
       assert.equal(criteria.application, 'indoor');
-      return [white];
+      return [white, beige];
     }, forbidden);
-  assert.match(result.response.output, /brak|nie znalazłem/i);
-  assert.doesNotMatch(result.response.output, /FA-001/);
+  assert.match(result.response.output, /FA-001|FA-009/);
 });
 
 test('switching paint color replaces white and preserves the room and budget filters', async () => {
@@ -117,7 +133,7 @@ test('other colors exclude the displayed white paints and return verified altern
 test('a named shade is searched as text without adding a product or shade definition', async () => {
   const result = await buildAdvisorReply(user('czy macie farbe do wnetrz w kolorze ecru?'), state(), {},
     async (criteria) => {
-      assert.deepEqual(criteria.terms, ['farba', 'ecru']);
+      assert.deepEqual(criteria.terms, ['farba', 'ecru', 'scian']);
       return [{ sku: 'FA-012', name: 'Farba Ecru' }];
     }, forbidden);
   assert.match(result.response.output, /FA-012/);
@@ -213,9 +229,197 @@ test('quote is a server operation that requires intent, a session product and an
   assert.equal(wrongSku.response.quote, undefined);
 });
 
+test('greetings and confusion never reuse a leftover product list or quote total', async () => {
+  const paintA = { sku: 'FA-001', name: 'Farba A', price: '100.00', unit: 'szt.', vatBasisPoints: 2300 };
+  const paintB = { sku: 'FA-002', name: 'Farba B', price: '50.00', unit: 'szt.', vatBasisPoints: 2300 };
+  const session = { ...state(), products: [paintA, paintB] };
+  const hello = await buildAdvisorReply(user('Hej, witaj ponownie :)'), session, {}, forbidden,
+    async () => turn({ action: 'quote', answer: 'quote' }));
+  assert.equal(hello.response.quote, undefined);
+  assert.doesNotMatch(hello.response.output, /100\.00|FA-001|656/);
+  assert.match(hello.response.output, /remontujesz|renovating|dobra[cć]|choose/i);
+  session.messages = [
+    { role: 'user', content: 'Hej, witaj ponownie :)' },
+    { role: 'assistant', content: hello.response.output },
+  ];
+  const again = await buildAdvisorReply(user('Ej'), session, {}, forbidden,
+    async () => turn({ action: 'reply', answer: 'quote' }));
+  assert.notEqual(again.response.output, hello.response.output);
+  assert.doesNotMatch(again.response.output, /FA-001|100\.00/);
+  const confused = await buildAdvisorReply(user('???'), session, {}, forbidden,
+    async () => turn({ action: 'details', product: 1, answer: 'oto lista' }));
+  assert.equal(confused.response.quote, undefined);
+  assert.doesNotMatch(confused.response.output, /FA-001|Farba A/);
+});
+
+test('multi-colour room paint does not AND a single colour into FTS', async () => {
+  await buildAdvisorReply(
+    user('Chcialbym pomalowac na bialo-zielono i niebiesko pokoj 20m2'),
+    state(),
+    {},
+    async (criteria) => {
+      assert.deepEqual(criteria.terms, ['farba', 'scian']);
+      assert.equal(criteria.application, 'indoor');
+      assert.ok(criteria.excludeTerms.includes('antyposlizgowa'));
+      return [{ sku: 'FA-WALL', name: 'Farba scienna Extra Biala', price: '40.00', unit: 'szt.',
+        vatBasisPoints: 2300, application: 'indoor' }];
+    },
+    forbidden,
+  );
+});
+
+test('a new room-cost brief does not reuse a leftover list total', async () => {
+  const junk = [
+    { sku: 'P-BETON', name: 'Farba do betonu', price: '32.75', unit: 'szt.', vatBasisPoints: 2300 },
+    { sku: 'P-BETON2', name: 'Farba do betonu 5l', price: '192.52', unit: 'szt.', vatBasisPoints: 2300 },
+  ];
+  const session = { ...state(), products: junk };
+  const searched = await buildAdvisorReply(
+    user('Potrzebuje wyremontowac pokoj 25m2, pomaluje sciany kolorami bialy brazowy i szary. Ile to bedzie kosztowac?'),
+    session,
+    {},
+    async (criteria) => {
+      assert.deepEqual(criteria.terms, ['farba', 'scian']);
+      assert.ok(criteria.excludeTerms.includes('antyposlizgowa'));
+      return [
+        { sku: 'FA-WALL', name: 'Farba do scian biala', price: '40.00', unit: 'szt.', vatBasisPoints: 2300,
+          application: 'indoor' },
+        { sku: 'FA-WALL2', name: 'Farba do scian szara', price: '42.00', unit: 'szt.', vatBasisPoints: 2300,
+          application: 'indoor' },
+      ];
+    },
+    forbidden,
+  );
+  assert.match(searched.response.output, /FA-WALL/);
+  assert.doesNotMatch(searched.response.output, /656\.78|Netto za 1 j|P-BETON/);
+  assert.equal(searched.response.quote, undefined);
+
+  session.products = [
+    { sku: 'FA-WALL', name: 'Farba do scian biala', price: '40.00', unit: 'szt.', vatBasisPoints: 2300 },
+    { sku: 'FA-WALL2', name: 'Farba do scian szara', price: '42.00', unit: 'szt.', vatBasisPoints: 2300 },
+  ];
+  const summed = await buildAdvisorReply(
+    user('Poprosze o calosc kwot tych produktow.'),
+    session,
+    {},
+    async (criteria) => [session.products.find((product) => product.sku === criteria.sku)].filter(Boolean),
+    forbidden,
+  );
+  assert.equal(summed.response.quote.subtotal, '82.00');
+
+  const hey = await buildAdvisorReply(user('Hey'), session, {}, forbidden,
+    async () => turn({ action: 'quote', answer: 'Netto za 1 j. katalogowa kazdej z 5 pozycji.' }));
+  assert.doesNotMatch(hey.response.output, /Netto za 1|82\.00|FA-WALL/);
+});
+
+test('english room paint brief searches wall paints without asking for indoors', async () => {
+  const en = {
+    message: 'I need to renovate a 25m2 room; I plan to paint the walls in white, brown, and gray. How much will it cost?',
+    original: 'I need to renovate a 25m2 room; I plan to paint the walls in white, brown, and gray. How much will it cost?',
+    lang: 'en',
+  };
+  const result = await buildAdvisorReply(en, state(), {}, async (criteria) => {
+    assert.deepEqual(criteria.terms, ['farba', 'scian']);
+    assert.equal(criteria.application, 'indoor');
+    assert.ok(criteria.excludeTerms.includes('antyposlizgowa'));
+    return [{ sku: 'FA-WALL', name: 'Interior wall paint 5 l', price: '40.00', unit: 'szt.',
+      vatBasisPoints: 2300, application: 'indoor' }];
+  }, forbidden);
+  assert.match(result.response.output, /FA-WALL/);
+  assert.match(result.response.output, /Estimate for \*\*25 m²\*\*|25 m²/i);
+  assert.equal(result.intent, 'quote');
+  assert.ok(result.response.quote);
+  assert.doesNotMatch(result.response.output, /Netto za 1|beton/i);
+});
+
+test('room paint cost estimate scales with floor area', async () => {
+  const paint = {
+    sku: 'FA-WALL', name: 'Farba do scian 5 l', price: '100.00', unit: 'szt.',
+    vatBasisPoints: 2300, application: 'indoor',
+  };
+  const search = async () => [paint];
+  const small = await buildAdvisorReply(
+    user('Pomaluje pokoj 25m2. Ile to bedzie kosztowac?'),
+    state(), {}, search, forbidden,
+  );
+  const large = await buildAdvisorReply(
+    user('Pomaluje pokoj 55m2. Ile to bedzie kosztowac?'),
+    state(), {}, search, forbidden,
+  );
+  assert.equal(small.intent, 'quote');
+  assert.equal(large.intent, 'quote');
+  assert.ok(Number(large.response.quote.subtotal) > Number(small.response.quote.subtotal));
+  assert.match(small.response.output, /25 m/);
+  assert.match(large.response.output, /55 m/);
+});
+
+test('english list total uses english wording when lang=en', async () => {
+  const session = {
+    ...state(),
+    products: [
+      { sku: 'FA-1', name: 'Wall paint A', price: '100.00', unit: 'szt.', vatBasisPoints: 2300 },
+      { sku: 'FA-2', name: 'Wall paint B', price: '50.00', unit: 'szt.', vatBasisPoints: 2300 },
+    ],
+  };
+  const en = { message: 'please total these products', original: 'please total these products', lang: 'en' };
+  const result = await buildAdvisorReply(en, session, {}, async (criteria) => (
+    [session.products.find((product) => product.sku === criteria.sku)].filter(Boolean)
+  ), forbidden);
+  assert.match(result.response.output, /Net for 1 catalog unit/i);
+  assert.doesNotMatch(result.response.output, /Netto za 1/);
+  assert.equal(result.response.quote.subtotal, '150.00');
+});
+
+test('colour questions about the current list answer coverage without a new search', async () => {
+  const products = [
+    { sku: 'FA-001', name: 'Farba Extra Biala do scian', description: 'biala matowa', price: '100.00',
+      unit: 'szt.', vatBasisPoints: 2300 },
+    { sku: 'FA-002', name: 'Farba lateksowa biala', description: 'do wnetrz', price: '50.00',
+      unit: 'szt.', vatBasisPoints: 2300 },
+  ];
+  const session = {
+    ...state(),
+    products,
+    messages: [
+      { role: 'user', content: 'Chcialbym pomalowac na bialo-zielono i niebiesko pokoj 20m2.' },
+      { role: 'assistant', content: '- Farba Extra Biala…' },
+    ],
+  };
+  const result = await buildAdvisorReply(user('Sa te 3 kolory?'), session, {}, forbidden, forbidden);
+  assert.equal(result.intent, 'detail');
+  assert.match(result.response.output, /biał|bial/i);
+  assert.match(result.response.output, /brakuje|zielon|niebies/i);
+  assert.doesNotMatch(result.response.output, /Antypo|betonu|Akrylit/i);
+});
+
+test('sum of the latest catalog hits is computed by the server without model confirmation loops', async () => {
+  const paintA = { sku: 'FA-001', name: 'Farba A', price: '100.00', unit: 'szt.', vatBasisPoints: 2300 };
+  const paintB = { sku: 'FA-002', name: 'Farba B', price: '50.00', unit: 'szt.', vatBasisPoints: 2300 };
+  const session = { ...state(), products: [paintA, paintB] };
+  const search = async (criteria) => [paintA, paintB].filter((product) => product.sku === criteria.sku);
+  const summed = await buildAdvisorReply(user('Okej, jaka jest tego suma kosztow?'), session, {}, search, forbidden);
+  assert.equal(summed.intent, 'quote');
+  assert.equal(summed.response.quote.subtotal, '150.00');
+  assert.equal(summed.response.quote.total, '184.50');
+  assert.match(summed.response.output, /150\.00 PLN/);
+  assert.doesNotMatch(summed.response.output, /\bquote\b/i);
+  assert.equal(summed.response.quote.items.length, 2);
+  const costAsk = await buildAdvisorReply(user('Ile to bedzie kosztowac?'), session, {}, search, forbidden);
+  assert.equal(costAsk.response.quote.total, '184.50');
+  assert.equal(costAsk.response.quote.items.length, 2);
+  const affirmed = await buildAdvisorReply(user('Calosc.'), session, {}, search, forbidden);
+  assert.equal(affirmed.response.quote.total, '184.50');
+  const leaked = await buildAdvisorReply(user('policz oferte'), session, {}, search,
+    async () => turn({ action: 'quote', answer: 'quote' }));
+  assert.doesNotMatch(leaked.response.output, /^quote$/i);
+  assert.equal(leaked.response.quote.subtotal, '150.00');
+});
+
 test('an outage never switches the running advisor to canned chat', async () => {
-  await assert.rejects(() => buildAdvisorReply(user('czesc'), state(), {}, forbidden, async () => null),
-    /conversation_model_unavailable/);
+  await assert.rejects(
+    () => buildAdvisorReply(user('co myslisz o tym remoncie balkonu'), state(), {}, forbidden, async () => null),
+    /conversation_model_unavailable/,
+  );
 });
 
 test('new product labels are searchable and keep their terms when narrowing by budget', async () => {

@@ -1,4 +1,5 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { searchSemanticCatalogMcp } from './catalog-mcp-client.mjs';
 
 export const MAX_PRODUCT_RESULTS = 10;
 const EMBEDDING_DIMENSIONS = 1536;
@@ -154,12 +155,16 @@ export async function searchCatalog(criteria, env = process.env, fetchImpl = fet
   const url = getServiceUrl(env.POSTGREST_SERVICE_URL, local);
   const secret = env.POSTGREST_JWT_SECRET;
   if (!url || typeof secret !== 'string' || secret.length < 32) throw new Error('search_config');
+  const excludeTerms = Array.isArray(criteria.excludeTerms)
+    ? criteria.excludeTerms.filter((term) => typeof term === 'string' && /^[a-z0-9]{2,40}$/.test(term)).slice(0, 10)
+    : [];
   const rows = await callSearchRpc(url, secret, 'search_catalog', {
     terms: criteria.terms,
     exact_sku: criteria.sku,
     required_application: criteria.application,
     max_price_cents: criteria.maxPriceCents,
     match_limit: 5,
+    exclude_terms: excludeTerms,
   }, fetchImpl);
   return rows.slice(0, 5).flatMap((row) => {
     const product = toProductDto({ ...row, podobienstwo: 0 });
@@ -168,7 +173,8 @@ export async function searchCatalog(criteria, env = process.env, fetchImpl = fet
     return [{
       sku, name, description, price,
       application: ['indoor', 'outdoor', 'both'].includes(row.application) ? row.application : null,
-      unit: ['szt.', 'worek', 'opak.', 'litr'].includes(row.unit) ? row.unit : null,
+      unit: typeof row.unit === 'string' && row.unit.length >= 1 && row.unit.length <= 32
+        ? row.unit : null,
       vatBasisPoints: Number.isInteger(row.vat_basis_points) &&
         row.vat_basis_points >= 0 && row.vat_basis_points <= 10000 ? row.vat_basis_points : null,
     }];
@@ -207,7 +213,6 @@ function readConfig(env) {
   const dimensions = Number(env.SMARTOFFER_EMBEDDING_DIMENSIONS);
   const secret = env.POSTGREST_JWT_SECRET;
   const gatewayKey = env.AI_GATEWAY_KEY;
-  const searchToken = env.SMARTOFFER_SEARCH_TOKEN;
   const postgrestUrl = getServiceUrl(env.POSTGREST_SERVICE_URL);
   if (
     dimensions !== EMBEDDING_DIMENSIONS ||
@@ -215,18 +220,16 @@ function readConfig(env) {
     secret.length < 32 ||
     typeof gatewayKey !== 'string' ||
     gatewayKey.length < 8 ||
-    typeof searchToken !== 'string' ||
-    searchToken.length < 32 ||
     !postgrestUrl
   ) {
     return null;
   }
-  return { dimensions, secret, gatewayKey, searchToken, postgrestUrl };
+  return { dimensions, secret, gatewayKey, postgrestUrl };
 }
 
 export async function handleProductSearch(request, options = {}) {
   const env = options.env ?? process.env;
-  const fetchImpl = options.fetchImpl ?? fetch;
+  const search = options.search ?? searchSemanticCatalogMcp;
   const logger = options.logger ?? console;
   const requestId = randomUUID();
 
@@ -258,41 +261,42 @@ export async function handleProductSearch(request, options = {}) {
   const input = parseRequest(body);
   if (!input) return json({ error: 'Invalid request' }, 400);
 
-  const config = readConfig(env);
-  if (!config) return json({ error: 'Search is not configured' }, 503);
-
   try {
-    const embeddingResponse = await fetchImpl(EMBEDDINGS_URL, {
-      method: 'POST',
-      headers: { 'api-key': config.gatewayKey, 'content-type': 'application/json' },
-      body: JSON.stringify({ input: input.query, dimensions: config.dimensions }),
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-      redirect: 'error',
-    });
-    if (!embeddingResponse.ok) throw new Error('embedding_upstream');
-    const embeddingPayload = await readJsonResponse(embeddingResponse, MAX_EMBEDDING_RESPONSE_BYTES);
-    const embedding = embeddingPayload?.data?.[0]?.embedding;
-    if (
-      !Array.isArray(embedding) ||
-      embedding.length !== config.dimensions ||
-      !embedding.every((n) => typeof n === 'number' && Number.isFinite(n))
-    ) {
-      throw new Error('embedding_contract');
-    }
-
-    const rows = await callSearchRpc(config.postgrestUrl, config.secret, 'match_products', {
-        query_embedding: `[${embedding.join(',')}]`,
-        match_limit: input.limit,
-    }, fetchImpl);
-
-    const products = rows
-      .slice(0, input.limit)
-      .map(toProductDto)
-      .filter(Boolean);
+    const products = await search(input, env);
     return json({ products }, 200, { 'x-request-id': requestId });
   } catch (error) {
+    if (error?.message === 'search_config') return json({ error: 'Search is not configured' }, 503);
     const errorName = error instanceof Error ? error.name : 'UnknownError';
     logger.error?.('[product-search] upstream failure', { requestId, errorName });
     return json({ error: 'Product search is temporarily unavailable', requestId }, 502);
   }
+}
+
+// MCP data-plane adapter. Only the catalog service receives these credentials.
+export async function searchSemanticCatalog(input, env, fetchImpl = fetch) {
+  const config = readConfig(env);
+  if (!config) throw new Error('search_config');
+  const embeddingResponse = await fetchImpl(EMBEDDINGS_URL, {
+    method: 'POST',
+    headers: { 'api-key': config.gatewayKey, 'content-type': 'application/json' },
+    body: JSON.stringify({ input: input.query, dimensions: config.dimensions }),
+    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+    redirect: 'error',
+  });
+  if (!embeddingResponse.ok) throw new Error('embedding_upstream');
+  const embeddingPayload = await readJsonResponse(embeddingResponse, MAX_EMBEDDING_RESPONSE_BYTES);
+  const embedding = embeddingPayload?.data?.[0]?.embedding;
+  if (
+    !Array.isArray(embedding) ||
+    embedding.length !== config.dimensions ||
+    !embedding.every((n) => typeof n === 'number' && Number.isFinite(n))
+  ) {
+    throw new Error('embedding_contract');
+  }
+
+  const rows = await callSearchRpc(config.postgrestUrl, config.secret, 'match_products', {
+    query_embedding: `[${embedding.join(',')}]`,
+    match_limit: input.limit,
+  }, fetchImpl);
+  return rows.slice(0, input.limit).map(toProductDto).filter(Boolean);
 }

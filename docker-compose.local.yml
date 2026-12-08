@@ -17,6 +17,9 @@ services:
       - ./demo/tester-accounts.sql:/docker-entrypoint-initdb.d/06_tester_accounts.sql:ro
       - ./migrations/20261208_management_notes.sql:/docker-entrypoint-initdb.d/07_management_notes.sql:ro
       - ./demo/management-notes.sql:/docker-entrypoint-initdb.d/08_demo_management_notes.sql:ro
+      - ./migrations/20261208_relax_product_units.sql:/docker-entrypoint-initdb.d/09_relax_product_units.sql:ro
+      - ./migrations/20261208_catalog_search_index.sql:/docker-entrypoint-initdb.d/10_catalog_search_index.sql:ro
+      - ./migrations/20261208_catalog_search_exclusions.sql:/docker-entrypoint-initdb.d/11_catalog_search_exclusions.sql:ro
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "security_bootstrap", "-d", "smartoffer_local"]
       interval: 2s
@@ -45,31 +48,51 @@ services:
         condition: service_healthy
     networks: [database, search]
 
+  catalog-mcp:
+    build:
+      context: ./frontend
+      dockerfile: catalog-mcp/Dockerfile
+    environment:
+      SMARTOFFER_PUBLIC_ORIGIN: http://127.0.0.1:3100
+      SMARTOFFER_ALLOW_LOCAL_HTTP: "1"
+      POSTGREST_SERVICE_URL: http://postgrest:3000
+      POSTGREST_JWT_SECRET: local-demo-only-postgrest-signing-secret
+      SMARTOFFER_MCP_TOKEN: ${SMARTOFFER_MCP_TOKEN:-local-demo-only-mcp-service-token-2026}
+    depends_on:
+      - postgrest
+    networks: [catalog_tools, search]
+    healthcheck:
+      test: ["CMD", "node", "-e", "Promise.all(['http://127.0.0.1:3002/health','http://postgrest:3001/ready'].map(url=>fetch(url))).then(rs=>{if(rs.some(r=>!r.ok))process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+
   frontend:
     build: ./frontend
     environment:
       SMARTOFFER_CHAT_MODE: ${SMARTOFFER_CHAT_MODE:-advisor}
       SMARTOFFER_PUBLIC_ORIGIN: http://127.0.0.1:3100
       SMARTOFFER_ALLOW_LOCAL_HTTP: "1"
-      POSTGREST_SERVICE_URL: http://postgrest:3000
-      POSTGREST_JWT_SECRET: local-demo-only-postgrest-signing-secret
+      SMARTOFFER_MCP_TOKEN: ${SMARTOFFER_MCP_TOKEN:-local-demo-only-mcp-service-token-2026}
       SMARTOFFER_SESSION_DATABASE_URL: postgresql://smartoffer_sessions:local-demo-only-session-store-password@postgres:5432/smartoffer_local
-      SMARTOFFER_JEV_MODE: ${SMARTOFFER_JEV_MODE:-off}
       SMARTOFFER_JEV_MODEL: ${SMARTOFFER_JEV_MODEL:-jev-latest}
       TYPESAFE_API_KEY: ${TYPESAFE_API_KEY:-}
     depends_on:
-      - postgrest
+      catalog-mcp:
+        condition: service_healthy
     ports:
       - "127.0.0.1:3100:3000"
-    networks: [ui, search, sessions, conversation]
+    networks: [ui, catalog_tools, sessions, conversation]
     healthcheck:
-      test: ["CMD", "node", "-e", "Promise.all(['http://127.0.0.1:3000/api/health','http://postgrest:3001/ready'].map(url=>fetch(url))).then(rs=>{if(rs.some(r=>!r.ok))process.exit(1)}).catch(()=>process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 3s
       timeout: 2s
       retries: 20
 
 networks:
   ui:
+  catalog_tools:
+    internal: true
   database:
     internal: true
   search:
