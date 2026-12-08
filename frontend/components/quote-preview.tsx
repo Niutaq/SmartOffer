@@ -22,15 +22,15 @@ const translations = {
     dateLabel: 'Data złożenia',
     items: 'Pozycje Materiałowe',
     subtotal: 'Suma netto',
-    tax: 'VAT (23%)',
+    tax: 'VAT',
     total: 'SUMA BRUTTO',
     download: 'Pobierz CSV',
     print: 'Drukuj',
     copy: 'Kopiuj link',
     downloadSuccess: 'Pobrano plik CSV',
     linkSuccess: 'Link skopiowany',
-    companyInfo: 'AB Bechcicki Sp. z o.o.',
-    companyDetails: 'ul. Opolska 182, 52-014 Wrocław',
+    companyInfo: 'SmartOffer Demo',
+    companyDetails: 'Syntetyczny katalog produktów',
   },
   en: {
     title: 'Quote Preview',
@@ -43,15 +43,15 @@ const translations = {
     dateLabel: 'Submission Date',
     items: 'Material Items',
     subtotal: 'Net total',
-    tax: 'VAT (23%)',
+    tax: 'VAT',
     total: 'TOTAL GROSS',
     download: 'Download CSV',
     print: 'Print',
     copy: 'Copy link',
     downloadSuccess: 'CSV file downloaded',
     linkSuccess: 'Link copied',
-    companyInfo: 'AB Bechcicki Sp. z o.o.',
-    companyDetails: 'ul. Opolska 182, 52-014 Wrocław',
+    companyInfo: 'SmartOffer Demo',
+    companyDetails: 'Synthetic product catalog',
   },
 };
 
@@ -64,16 +64,23 @@ export function QuotePreview({ quote, lang, onQuoteChange }: QuotePreviewProps) 
 
   const handleDownload = () => {
     if (!quote) return;
-    const headers = 'Produkt,Ilosc,Cena\n';
-    const rows = quote.items.map((item) => `${item.name},${item.qty},${item.price}`).join('\n');
-    const csvContent = 'data:text/csv;charset=utf-8,' + headers + rows;
-    const encodedUri = encodeURI(csvContent);
+    const field = (value: string) => {
+      const safe = /^\s*[=+\-@]|^[\t\r\n]/.test(value) ? `'${value}` : value;
+      return `"${safe.replaceAll('"', '""')}"`;
+    };
+    const rows = quote.items.map(({ sku, name, qty, unit, price }) =>
+      [sku, name, qty, unit, price].map(field).join(','));
+    const url = URL.createObjectURL(new Blob(
+      [['SKU,Produkt,Ilosc,Jednostka,Cena jednostkowa PLN', ...rows].join('\r\n')],
+      { type: 'text/csv;charset=utf-8' },
+    ));
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
+    link.setAttribute('href', url);
     link.setAttribute('download', `oferta_${quote.id}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     toast.success(t.downloadSuccess);
   };
 
@@ -216,7 +223,7 @@ export function QuotePreview({ quote, lang, onQuoteChange }: QuotePreviewProps) 
                   <div className="flex-1">
                     <p className="text-[12px] font-bold text-foreground">{item.name}</p>
                     <p className="text-[11px] text-muted-foreground">
-                      {item.qty} {item.unit}
+                      {item.sku} · {item.qty} {item.unit}
                     </p>
                   </div>
                   <div className="text-right">
@@ -269,7 +276,7 @@ export function QuotePreview({ quote, lang, onQuoteChange }: QuotePreviewProps) 
                     color: '#666',
                   }}
                 >
-                  Wartość
+                  Cena jednostkowa
                 </th>
               </tr>
             </thead>
@@ -284,7 +291,7 @@ export function QuotePreview({ quote, lang, onQuoteChange }: QuotePreviewProps) 
                       fontWeight: 'bold',
                     }}
                   >
-                    {item.name}
+                    {item.name} ({item.sku})
                   </td>
                   <td
                     style={{
@@ -293,7 +300,7 @@ export function QuotePreview({ quote, lang, onQuoteChange }: QuotePreviewProps) 
                       textAlign: 'center',
                     }}
                   >
-                    {item.qty}
+                    {item.qty} {item.unit}
                   </td>
                   <td
                     style={{
@@ -344,7 +351,7 @@ export function QuotePreview({ quote, lang, onQuoteChange }: QuotePreviewProps) 
             oferty w rozumieniu Kodeksu Cywilnego.
           </p>
           <p className="mt-1">
-            Wszystkie ceny są cenami katalogowymi i wymagają potwierdzenia u opiekuna handlowego.
+            Oferta demonstracyjna na podstawie syntetycznych cen katalogowych.
           </p>
           <p className="mt-4 font-bold">Wygenerowano: {new Date().toLocaleString()}</p>
         </div>

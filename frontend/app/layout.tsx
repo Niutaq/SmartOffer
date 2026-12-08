@@ -1,18 +1,11 @@
 import type { Metadata, Viewport } from 'next';
-import { Inter } from 'next/font/google';
-import { Analytics } from '@vercel/analytics/next';
 import { ThemeProvider } from '@/components/theme-provider';
 import { Toaster } from 'sonner';
 import './globals.css';
 
-const inter = Inter({
-  subsets: ['latin'],
-  variable: '--font-inter',
-});
-
 export const metadata: Metadata = {
-  title: 'AB Bechcicki | PIM/ERP',
-  description: 'Inteligentny asystent sprzedaży AB Bechcicki',
+  title: 'SmartOffer | Sklep demonstracyjny',
+  description: 'Asystent sprzedaży z syntetycznym katalogiem produktów',
   icons: {
     icon: '/logo.png',
     apple: '/logo.png',
@@ -29,7 +22,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="pl" className={inter.variable} suppressHydrationWarning>
+    <html lang="pl" suppressHydrationWarning>
       <body className="font-sans antialiased">
         <ThemeProvider
           attribute="class"
@@ -40,7 +33,6 @@ export default function RootLayout({
           {children}
           <Toaster position="top-right" closeButton />
         </ThemeProvider>
-        <Analytics />
       </body>
     </html>
   );

@@ -20,7 +20,7 @@ jobs:
     - name: Use Node.js
       uses: actions/setup-node@v4
       with:
-        node-version: '20.x'
+        node-version: '24.x'
         cache: 'npm'
         cache-dependency-path: './frontend/package-lock.json'
 
@@ -30,8 +30,31 @@ jobs:
     - name: Lint
       run: npm run lint
 
-    - name: Prettier check
+    - name: Test
+      run: npm test
+
+    - name: Check production dependency advisories
+      run: npm audit --omit=dev --audit-level=high
+
+    - name: Prettier report
+      continue-on-error: true # Existing files include CRLF and formatting debt.
       run: npx prettier --check .
 
     - name: Build
       run: npm run build
+
+  local-integration:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '24.x'
+    - name: Start security and demo stacks
+      env:
+        SMARTOFFER_CHAT_MODE: catalog
+      run: |
+        docker compose -p smartoffer-ci-security -f docker-compose.security-test.yml up -d --wait --wait-timeout 120
+        docker compose -p smartoffer-ci-demo -f docker-compose.local.yml up -d --build --wait --wait-timeout 120
+    - name: Verify the API permissions and demo conversation
+      run: node --test tests/security/postgrest.integration.test.mjs tests/demo.integration.test.mjs

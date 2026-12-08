@@ -1,3 +1,13 @@
+# Aktualne uruchomienie demonstratora
+
+Wymagany jest Docker z Compose. Z katalogu projektu wykonaj:
+
+```powershell
+docker compose -f docker-compose.local.yml up -d --build --wait
+```
+
+Interfejs działa pod adresem `http://127.0.0.1:3100`. Przebieg rozmowy i polecenie testowe są w [README](README.md). Poniższe instrukcje opisują wcześniejszą wersję i są zachowane jako materiał historyczny.
+
 # Raport Techniczny i Instrukcja Uruchomieniowa - SmartOffer
 
 **Zespół:** wegotit (AB Bechcicki Team)
@@ -72,9 +82,13 @@ Utwórz plik konfiguracyjny .env na podstawie wzoru:
 
 **Wymagane zmienne w pliku .env:**
 
-    # Baza danych
-    DB_USER=admin
-    DB_PASS=twoje_bezpieczne_haslo
+    # Bootstrap bazy; dane nie trafiają do backendu aplikacji
+    DB_BOOTSTRAP_USER=smartoffer_bootstrap
+    DB_BOOTSTRAP_PASSWORD=losowy_odrebny_sekret_bootstrap
+    # Login migracyjny/importera po utworzeniu ról P1
+    DB_USER=smartoffer_migrator_login
+    DB_PASS=losowy_odrebny_sekret_migracyjny
+    POSTGREST_AUTHENTICATOR_PASSWORD=losowy_sekret_url_safe_authenticatora
     DB_NAME=bechcicki_pim
     DB_PORT=5432
     DB_HOST=127.0.0.1
@@ -90,7 +104,14 @@ Utwórz plik konfiguracyjny .env na podstawie wzoru:
     
     # Konfiguracja Frontendu / API
     N8N_WEBHOOK_URL=https://n8n.ugotit.pl/webhook/zapytanie-b2b
-    NEXT_PUBLIC_API_URL=http://api:3000
+    POSTGREST_SERVICE_URL=https://postgrest.internal.example
+    PGRST_JWT_SECRET=losowy_sekret_co_najmniej_32_znaki
+    SMARTOFFER_SEARCH_TOKEN=odrebny_token_co_najmniej_32_znaki
+    SMARTOFFER_EMBEDDING_DIMENSIONS=verify-before-use
+
+Przed uruchomieniem usługi zastosuj `setup.sql`, sprawdź, że `public.products.embedding` ma typ `vector(1536)`, a następnie przejrzyj i zastosuj `migrations/20261124_p1_postgresql_roles.sql` z zaufanej roli bootstrap. Migracja usuwa wcześniejsze granty i polityki RLS tabeli `products`, dlatego przed użyciem na istniejącej bazie wymagane są kopia zapasowa oraz weryfikacja, czy inne aplikacje nie korzystają z tych praw. Hasła ról ustaw poza repozytorium i migracją. Hasło authenticatora w URI PostgREST ma być URL-safe.
+
+Importer nie wykonuje już DDL i dopuszcza tylko jawnie wybrane pola tekstowe. Techniczne kolumny CSV nie są jeszcze zatwierdzone. Import zatrzyma się przed pobraniem danych, ponieważ obecne zapytanie importera i wymiar embeddingu nie odpowiadają schematowi `setup.sql`; nie uruchamiaj importu, dopóki mapowanie nie zostanie osobno uzgodnione.
 
 ### 3. Budowanie i uruchamianie kontenerów
 
@@ -104,9 +125,7 @@ Sprawdź status kontenerów (oczekiwany status to Up dla wegotit-db, wegotit-api
 
     docker ps
 
-Zweryfikuj, czy dane PIM zostały poprawnie zaimportowane (wynik powinien oscylować wokół 97 751 wierszy):
-
-    docker exec -it wegotit-db psql -U admin -d bechcicki_pim -c "SELECT count(*) FROM products;"
+Nie zakładaj liczby rekordów PIM ani nie wykonuj importu przed weryfikacją schematu i roli migracyjnej.
 
 Jeśli wystąpią problemy, przejrzyj logi systemowe:
 
@@ -118,4 +137,13 @@ Dzięki mechanizmowi Reverse Proxy we frontendzie Next.js, system komunikuje si�
 
 * **Interfejs Użytkownika:** http://[Zewnętrzny-Adres-IP-lub-Domena-EC2]/
 * **Endpoint webhooków czatu (wewnętrzny proxy):** http://[Zewnętrzny-Adres-IP-lub-Domena-EC2]/api/chat
-* **Zewnętrzny punkt dostępowy API Bazy (wykorzystywany przez węzły w n8n):** http://[Zewnętrzny-Adres-IP-lub-Domena-EC2]/api/db/rpc/match_products
+* **Product search:** `POST https://[SmartOffer-domain]/api/search/products` - this endpoint requires service-to-service credentials configured in n8n. PostgREST is not public; do not expose `/api/db/*`, `/products` or `/rpc/match_products`.
+
+The legacy `/api/db/rpc/match_products` address is retired. Configure HTTPS, server-side environment values and HTTP Header Auth credentials in the workflow exports before deployment.
+
+P1 lokalne testy bezpieczeństwa używają wyłącznie syntetycznych danych i osobnego wolumenu. Uruchom je jako osobny projekt Compose:
+
+    docker compose -p smartoffer-p1-security -f docker-compose.security-test.yml up -d
+    node --test tests/security/postgrest.integration.test.mjs
+
+PostgreSQL nie publikuje portu hosta, a PostgREST nasłuchuje wyłącznie na `127.0.0.1:3301`. Nie używaj wolumenu produkcyjnego ani `.env` z innego środowiska.

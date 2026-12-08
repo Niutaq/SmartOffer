@@ -1,0 +1,81 @@
+name: smartoffer-local
+services:
+  postgres:
+    image: pgvector/pgvector:pg15
+    environment:
+      POSTGRES_USER: security_bootstrap
+      POSTGRES_PASSWORD: local-demo-only-bootstrap-password
+      POSTGRES_DB: smartoffer_local
+    volumes:
+      - local_db:/var/lib/postgresql/data
+      - ./setup.sql:/docker-entrypoint-initdb.d/00_setup.sql:ro
+      - ./migrations/20261124_p1_postgresql_roles.sql:/docker-entrypoint-initdb.d/01_roles.sql:ro
+      - ./migrations/20261207_catalog_search.sql:/docker-entrypoint-initdb.d/02_catalog_search.sql:ro
+      - ./demo/seed.sql:/docker-entrypoint-initdb.d/03_seed.sql:ro
+      - ./tests/security/02_test_credentials.sql:/docker-entrypoint-initdb.d/04_local_credentials.sql:ro
+      - ./migrations/20261207_tester_sessions.sql:/docker-entrypoint-initdb.d/05_tester_sessions.sql:ro
+      - ./demo/tester-accounts.sql:/docker-entrypoint-initdb.d/06_tester_accounts.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "security_bootstrap", "-d", "smartoffer_local"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    networks: [database, sessions]
+
+  postgrest:
+    image: postgrest/postgrest:v16.5
+    environment:
+      PGRST_DB_URI: postgres://smartoffer_authenticator:security-test-only-authenticator-password@postgres:5432/smartoffer_local
+      PGRST_DB_SCHEMAS: smartoffer_api
+      PGRST_DB_EXTRA_SEARCH_PATH: smartoffer_private,public
+      PGRST_DB_ANON_ROLE: smartoffer_anon
+      PGRST_DB_PRE_REQUEST: smartoffer_private.check_search_jwt
+      PGRST_DB_CONFIG: "false"
+      PGRST_DB_TX_END: commit
+      PGRST_DB_MAX_ROWS: "10"
+      PGRST_DB_AGGREGATES_ENABLED: "false"
+      PGRST_OPENAPI_MODE: disabled
+      PGRST_JWT_SECRET: local-demo-only-postgrest-signing-secret
+      PGRST_JWT_AUD: smartoffer-postgrest
+      PGRST_ADMIN_SERVER_PORT: "3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [database, search]
+
+  frontend:
+    build: ./frontend
+    environment:
+      SMARTOFFER_CHAT_MODE: ${SMARTOFFER_CHAT_MODE:-advisor}
+      SMARTOFFER_PUBLIC_ORIGIN: http://127.0.0.1:3100
+      SMARTOFFER_ALLOW_LOCAL_HTTP: "1"
+      POSTGREST_SERVICE_URL: http://postgrest:3000
+      POSTGREST_JWT_SECRET: local-demo-only-postgrest-signing-secret
+      SMARTOFFER_SESSION_DATABASE_URL: postgresql://smartoffer_sessions:local-demo-only-session-store-password@postgres:5432/smartoffer_local
+      SMARTOFFER_JEV_MODE: ${SMARTOFFER_JEV_MODE:-off}
+      SMARTOFFER_JEV_MODEL: ${SMARTOFFER_JEV_MODEL:-jev-latest}
+      TYPESAFE_API_KEY: ${TYPESAFE_API_KEY:-}
+    depends_on:
+      - postgrest
+    ports:
+      - "127.0.0.1:3100:3000"
+    networks: [ui, search, sessions, conversation]
+    healthcheck:
+      test: ["CMD", "node", "-e", "Promise.all(['http://127.0.0.1:3000/api/health','http://postgrest:3001/ready'].map(url=>fetch(url))).then(rs=>{if(rs.some(r=>!r.ok))process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+
+networks:
+  ui:
+  database:
+    internal: true
+  search:
+    internal: true
+  sessions:
+    internal: true
+  conversation:
+    internal: true
+
+volumes:
+  local_db:

@@ -7,8 +7,9 @@ import psycopg2
 import requests
 from dotenv import load_dotenv
 from psycopg2.extras import execute_values
+from importer_fields import build_approved_parameters, build_public_product_text
 
-# Konfiguracja środowiska i zmiennych
+# Konfiguracja Ĺ›rodowiska i zmiennych
 load_dotenv()
 
 DB_USER = os.environ.get("DB_USER")
@@ -36,7 +37,7 @@ for var_name, var_val in [
 
 if missing_envs:
     raise ValueError(
-        f"BŁĄD KRYTYCZNY: Brak zmiennych w .env: {', '.join(missing_envs)}"
+        f"BĹÄ„D KRYTYCZNY: Brak zmiennych w .env: {', '.join(missing_envs)}"
     )
 
 S3_FILE_PATH = f"s3://{S3_BUCKET}/{CSV_FILE_KEY}"
@@ -56,27 +57,48 @@ SLEEP_TIME_BETWEEN_REQUESTS = 2.5
 BATCH_SIZE_DB = 1000
 
 
-# Przygotowanie bazy danych (PGVECTOR)
+# Weryfikacja istniejÄ…cej roli i schematu. Importer nie wykonuje DDL.
 def setup_database():
-    print("Inicjalizacja bazy danych...")
     conn = psycopg2.connect(**DB_CONFIG)
     cur = conn.cursor()
-    cur.execute("CREATE EXTENSION IF NOT EXISTS vector;")
-    cur.execute("""
-        CREATE TABLE IF NOT EXISTS products (
-            sku VARCHAR(100) PRIMARY KEY,
-            nazwa TEXT,
-            kategoria TEXT,
-            opis TEXT,
-            cena NUMERIC(10,2),
-            parametry_techniczne TEXT,
-            embedding VECTOR(3072)
-        );
-    """)
-    conn.commit()
-    cur.close()
-    conn.close()
-    print("Baza gotowa.")
+    try:
+        cur.execute("""
+            SELECT session_user, current_user, role.rolsuper, role.rolbypassrls,
+                   role.rolcreatedb, role.rolcreaterole,
+                   pg_has_role(session_user, 'smartoffer_migrator', 'MEMBER')
+            FROM pg_roles AS role
+            WHERE role.rolname = current_user;
+        """)
+        role = cur.fetchone()
+        if (
+            role is None
+            or role[0] != "smartoffer_migrator_login"
+            or role[1] != "smartoffer_migrator_login"
+            or any(role[index] for index in (2, 3, 4, 5))
+            or not role[6]
+        ):
+            raise RuntimeError(
+                "Importer requires the non-superuser smartoffer_migrator_login role."
+            )
+
+        cur.execute("""
+            SELECT column_name
+            FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'products';
+        """)
+        existing_columns = {row[0] for row in cur.fetchall()}
+        expected_columns = {
+            "sku", "nazwa", "kategoria", "opis", "cena",
+            "parametry_techniczne", "embedding",
+        }
+        if not expected_columns.issubset(existing_columns):
+            raise RuntimeError(
+                "Importer schema does not match public.products. No data was read or changed; "
+                "review the PIM-to-database mapping and embedding dimension before enabling imports."
+            )
+    finally:
+        cur.close()
+        conn.close()
 
 
 # Pobieranie i czyszczenie danych
@@ -101,18 +123,18 @@ def load_and_clean_data():
     )
     if not sku_col:
         raise ValueError(
-            f"BŁĄD: Nie znaleziono kolumny ze SKU. Nagłówki to: {df.columns.tolist()}"
+            f"BĹÄ„D: Nie znaleziono kolumny ze SKU. NagĹ‚Ăłwki to: {df.columns.tolist()}"
         )
 
     df.rename(columns={sku_col: "SKU"}, inplace=True)
     df = df.dropna(subset=["SKU"])
     df.drop_duplicates(subset=["SKU"], keep="last", inplace=True)
 
-    print(f"Po oczyszczeniu zostało {len(df)} unikalnych produktów.")
+    print(f"Po oczyszczeniu zostaĹ‚o {len(df)} unikalnych produktĂłw.")
     return df
 
 
-# Helper do pozbycia się brzydkich "nan"
+# Helper do pozbycia siÄ™ brzydkich "nan"
 def clean_str(val):
     if pd.isna(val) or str(val).strip().lower() == "nan":
         return ""
@@ -138,19 +160,19 @@ def get_embeddings_batch(texts_batch):
             print(f"Limit API (429)! Czekam {wait_time}s i ponawiam...")
             time.sleep(wait_time)
         else:
-            print(f"Błąd API: {response.status_code} - {response.text}")
+            print(f"BĹ‚Ä…d API: {response.status_code} - {response.text}")
             response.raise_for_status()
-    raise Exception("Nie udało się pobrać wektorów po maksymalnej liczbie prób.")
+    raise Exception("Nie udaĹ‚o siÄ™ pobraÄ‡ wektorĂłw po maksymalnej liczbie prĂłb.")
 
 
-# 4. Główny pipeline
+# 4. GĹ‚Ăłwny pipeline
 def process_and_import():
     setup_database()
     df = load_and_clean_data()
 
     records_to_insert = []
     total_products = len(df)
-    print(f"Rozpoczynam wektoryzację i zapis ({total_products} rekordów)...")
+    print(f"Rozpoczynam wektoryzacjÄ™ i zapis ({total_products} rekordĂłw)...")
 
     conn = psycopg2.connect(**DB_CONFIG)
     cur = conn.cursor()
@@ -172,19 +194,7 @@ def process_and_import():
         # Przygotowanie kontekstu
         texts = []
         for row in batch:
-            nazwa = clean_str(
-                row.get(
-                    "nazwa_wyswietlana_sklep_b2c",
-                    row.get("nazwa_wyswietlana_sklep_b2b", ""),
-                )
-            )
-            kategoria = clean_str(row.get("_categories", ""))
-            opis = clean_str(
-                row.get(
-                    "opis_produktu_dlugi_b2b", row.get("opis_produktu_producent", "")
-                )
-            )
-            texts.append(f"Kategoria: {kategoria}. Nazwa: {nazwa}. Opis: {opis}")
+            texts.append(build_public_product_text(row))
 
         print(f"Wektoryzacja paczki {i} do {i + len(texts)} z {total_products}...")
         embeddings = get_embeddings_batch(texts)
@@ -192,46 +202,24 @@ def process_and_import():
 
         for idx, row in enumerate(batch):
             nazwa = clean_str(
-                row.get(
-                    "nazwa_wyswietlana_sklep_b2c",
-                    row.get("nazwa_wyswietlana_sklep_b2b", ""),
-                )
+                row.get("nazwa_wyswietlana_sklep_b2b", row.get("nazwa", ""))
             )
             kategoria = clean_str(row.get("_categories", ""))
             opis = clean_str(
-                row.get(
-                    "opis_produktu_dlugi_b2b", row.get("opis_produktu_producent", "")
-                )
+                row.get("opis_produktu_producent", row.get("opis", ""))
             )
 
             cena_str = (
                 clean_str(row.get("cena_katalogowa", "0"))
                 .replace(",", ".")
-                .replace(" zł", "")
+                .replace(" zĹ‚", "")
             )
             try:
                 cena_float = float(cena_str) if cena_str else 0.0
             except ValueError:
                 cena_float = 0.0
 
-            # Wyciągamy na siłę parametry do asystenta AI ze wszystkich pozostałych kolumn PIM
-            parametry = []
-            for k, v in row.items():
-                val_str = clean_str(v)
-                if val_str and k not in [
-                    "SKU",
-                    "_sku",
-                    "opis_produktu_dlugi_b2b",
-                    "opis_produktu_producent",
-                    "zdjecie_glowne",
-                    "galeria_zdjec",
-                    "nazwa_wyswietlana_sklep_b2c",
-                ]:
-                    parametry.append(f"{k}: {val_str}")
-            parametry_str = " | ".join(parametry)[
-                :2000
-            ]  # Ograniczamy długość by nie zapchać bazy niepotrzebnym stringiem
-
+            parametry_str = build_approved_parameters(row)[:2000]
             records_to_insert.append(
                 (
                     str(row["SKU"]),
@@ -246,20 +234,20 @@ def process_and_import():
 
         if len(records_to_insert) >= BATCH_SIZE_DB:
             print(
-                f"Zapisywanie {len(records_to_insert)} rekordów do bazy PostgreSQL..."
+                f"Zapisywanie {len(records_to_insert)} rekordĂłw do bazy PostgreSQL..."
             )
             execute_values(cur, query, records_to_insert)
             conn.commit()
             records_to_insert = []
 
     if records_to_insert:
-        print(f"Zapisywanie ostatnich {len(records_to_insert)} rekordów...")
+        print(f"Zapisywanie ostatnich {len(records_to_insert)} rekordĂłw...")
         execute_values(cur, query, records_to_insert)
         conn.commit()
 
     cur.close()
     conn.close()
-    print("PROCES IMPORTU ZAKOŃCZONY SUKCESEM!")
+    print("PROCES IMPORTU ZAKOĹCZONY SUKCESEM!")
 
 
 if __name__ == "__main__":

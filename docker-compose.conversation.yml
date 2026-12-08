@@ -1,0 +1,33 @@
+services:
+  conversation-model:
+    image: ${SMARTOFFER_MODEL_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-b13024}
+    command:
+      - --model
+      - /models/advisor.gguf
+      - --alias
+      - smartoffer-advisor
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --ctx-size
+      - "6144"
+      - --parallel
+      - "1"
+      - --threads
+      - "6"
+      - --jinja
+    volumes: [advisor_weights:/models:ro]
+    networks: [conversation]
+
+  frontend:
+    environment:
+      SMARTOFFER_CHAT_MODE: advisor
+    depends_on:
+      conversation-model:
+        condition: service_healthy
+
+volumes:
+  advisor_weights:
+    name: smartoffer-advisor-weights
+    external: true

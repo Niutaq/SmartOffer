@@ -7,8 +7,13 @@ import { QuotePreview } from '@/components/quote-preview';
 import { MobileNav } from '@/components/mobile-nav';
 import { PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { TesterGate } from '@/components/tester-gate';
 
 export default function Page() {
+  return <TesterGate><Shop /></TesterGate>;
+}
+
+function Shop() {
   const [lang, setLang] = useState<'pl' | 'en'>('pl');
   const [isMounted, setIsMounted] = useState(false);
   const [quote, setQuote] = useState<QuoteData>(() => ({
@@ -46,7 +51,7 @@ export default function Page() {
   if (!isMounted) return null;
 
   return (
-    <div className="flex h-dvh overflow-hidden bg-background">
+    <div className="flex h-full overflow-hidden bg-background">
       <div className="hidden md:flex no-print">
         <SidebarNav active={activeTab} setActive={setActiveTab} lang={lang} />
       </div>
