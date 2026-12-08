@@ -340,6 +340,10 @@ Backend mapuje zamkniętą listę kategorii na parametry bieżącego RPC, stosuj
 
 Usługa modelu działa tylko w sieci wewnętrznej i czyta zweryfikowane wagi z wolumenu Dockera montowanego tylko do odczytu. Skrypt startowy pobiera wagi na hosta, sprawdza SHA-256 i kopiuje je do wolumenu. Na Windows pozwala to uniknąć długiego ładowania przez montowanie pliku z hosta. Brak usługi modelu skutkuje odpowiedzią 503. Tryb `catalog` służy testom backendu w CI. Przed pilotażem potrzebne są szersze pomiary modelu, ustalenie zasobów i test przebiegu za prywatną bramą. [Kontrakt API llama.cpp](https://github.com/ggml-org/llama.cpp/blob/b13024/tools/server/README.md)
 
+### Wyszukiwanie nowych produktów
+
+Nowe produkty można wyszukać po zatwierdzonej nazwie i opisie od razu po dodaniu do katalogu. Dla kategorii spoza podpowiedzi modelu czat przekazuje ograniczoną listę słów do tego samego RPC PostgreSQL. Budżet i zastosowanie pozostają osobnymi filtrami. Wymaga to danych katalogowych do prezentacji. Pełny import z zewnętrznego PIM i rozpoznawanie wszystkich polskich odmian pozostają poza tą zmianą. [Przetwarzanie słów wyszukiwania](../frontend/lib/catalog-terms.mjs) · [Funkcja SQL katalogu](../migrations/20261207_catalog_search.sql)
+
 ### Poufne notatki zarządu
 
 `public.products.dane_zarzadu` przechowuje wewnętrzny tekst przypisany do produktu. Migracja jawnie odbiera dostęp rolom wyszukiwania, w tym roli wykonującej funkcje katalogowe. Funkcje przeszukują zatwierdzone pola, więc tekst notatki nie wpływa na wyniki i nie trafia do ich treści. Importer pomija kolumnę przy budowie publicznego opisu i tekstu do embeddingu. Demo wstawia fikcyjne wpisy osobnym skryptem po migracji. [Migracja](../migrations/20261208_management_notes.sql) · [Test uprawnień](../tests/security/09_assert_management_notes.sql)

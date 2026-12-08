@@ -34,7 +34,7 @@ test('unsupported constraints and unknown budgets suppress suggestions from the 
 
 test('the model receives both sides of the conversation and the server accepts only a typed turn', async () => {
   const parsed = { answer: 'Sprawdzę farby do zastosowania na zewnątrz.', action: 'search',
-    category: 'paint', application: 'outdoor', product: 0 };
+    category: 'paint', keywords: '', application: 'outdoor', product: 0 };
   const input = { original: 'Chcę zmienić kolor', lang: 'pl' };
   const fakeFetch = async (url, init) => {
     assert.equal(url, 'http://conversation-model:8080/v1/chat/completions');

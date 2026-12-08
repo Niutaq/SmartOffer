@@ -167,3 +167,46 @@ test('an outage never switches the running advisor to canned chat', async () => 
   await assert.rejects(() => buildAdvisorReply(user('czesc'), state(), {}, forbidden, async () => null),
     /conversation_model_unavailable/);
 });
+
+test('new product labels are searchable and keep their terms when narrowing by budget', async () => {
+  const session = { ...state(), pending: { category: 'paint', application: 'outdoor', unverifiedRequirement: true } };
+  const table = { sku: 'ST-801', name: 'Stół ogrodowy', price: '249.00', unit: 'szt.' };
+  const calls = [];
+  const search = async (criteria) => {
+    calls.push(criteria);
+    return criteria.terms.join(' ') === 'stol' && criteria.maxPriceCents !== 20000 ? [table] : [];
+  };
+  const found = await buildAdvisorReply(user('czy macie stoly?'), session, {}, search, forbidden);
+  assert.match(found.response.output, /ST-801.*249\.00 PLN/);
+  assert.deepEqual(calls.map(({ terms }) => terms), [['stoly'], ['stol']]);
+  assert.equal(calls[0].application, null);
+  const refined = await buildAdvisorReply(user('a cos do 200 zl?'), session, {}, search, forbidden);
+  assert.equal(calls.at(-1).maxPriceCents, 20000);
+  assert.doesNotMatch(refined.response.output, /ST-801/);
+});
+
+test('the model can propose keywords for a product absent from the category hints', async () => {
+  const session = state();
+  const found = await buildAdvisorReply(user('chce urzadzic miejsce do jedzenia na tarasie'), session, {},
+    async (criteria) => {
+      assert.deepEqual(criteria.terms, ['stol', 'ogrodowy']);
+      assert.equal(criteria.application, 'outdoor');
+      return [{ sku: 'ST-801', name: 'Stół ogrodowy', price: '249.00' }];
+    }, async () => turn({ action: 'search', keywords: 'stół ogrodowy' }));
+  assert.match(found.response.output, /ST-801/);
+});
+
+test('an empty generic search never becomes an unfiltered catalog request', async () => {
+  await buildAdvisorReply(user('szukam czegos'), state(), {}, forbidden,
+    async () => turn({ action: 'search', keywords: 'a i w' }));
+});
+
+test('generic search keeps meaningful words and removes the explicit budget', async () => {
+  const session = state();
+  await buildAdvisorReply(user('pokaz stoly ogrodowe do 300 zl'), session, {},
+    async (criteria) => {
+      assert.equal(criteria.maxPriceCents, 30000);
+      assert.ok(['stoly ogrodowe', 'stol ogrodowy'].includes(criteria.terms.join(' ')));
+      return [];
+    }, forbidden);
+});

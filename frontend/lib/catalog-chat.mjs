@@ -7,6 +7,7 @@ import {
 import { eligibleForObservation, observeJev } from './jev.mjs';
 import { ConversationModelOffline, planConversation } from './conversation-plan.mjs';
 import { categoryTerms, factsFrom, needsApplication, resolveNeeds } from './conversation-needs.mjs';
+import { checkedCatalogTerms, polishTermVariants } from './catalog-terms.mjs';
 
 const aliases = new Map(Object.entries({
   kleju: 'klej', klejem: 'klej', adhesive: 'klej', glue: 'klej',
@@ -38,6 +39,8 @@ const priceQuestion = /^(?:a )?(?:ile (?:to )?kosztuje|jaka jest cena|how much i
 const priceRequest = /\b(?:podaj (?:mi )?(?:cene|ceny)|(?:jaka|ile) (?:jest )?cena|ile (?:\w+ ){0,3}kosztuje|how much is|what is the price)\b/;
 const catalogRequest = /\b(?:znajdz|wyszukaj|poszukaj|pokaz(?:uj|esz)?|szukam|daj(?: mi)?|poprosze|potrzebuje|(?:czy|co) (?:macie|masz)|find|search for|show me|do you (?:have|carry))\b/;
 const catalogReference = /\b(?:pokaz(?:uj)?|daj|poprosze) (?:mi )?(?:ten|te|ta|to|tamten|pierwsz\w*|drug\w*|trzec\w*)\b/;
+const namedSearch = /^(?:(?:ok|a|to|prosze)[,! ]+)*(?:znajdz|wyszukaj|poszukaj|pokaz(?:uj|esz)?|szukam|daj(?: mi)?|poprosze|potrzebuje|(?:czy )?(?:macie|masz)|find|search for|show me|do you (?:have|carry))\b[\s,:-]*(.*)$/;
+const namedPrice = /^(?:a )?(?:podaj (?:mi )?cene|jaka (?:jest )?cena|ile kosztuje|how much is|what is the price of)\b[\s,:-]*(.*)$/;
 const applicationAnswer = /^(?:(?:raczej|oczywiscie|tylko|tak|jednak|do|na) )*(?:wewnatrz|zewnatrz|wnetrz\w*|wewnetrzn\w*|zewnetrzn\w*|indoor|indoors|outdoor|outdoors|inside|outside)[.!? ]*$/;
 const whitePaint = /\b(?:bial[ayemu]\w*|white)\b/;
 const wallPaint = /\b(?:do scian\w*|na scian\w*|wall paint|for (?:the )?walls?)\b/;
@@ -309,16 +312,20 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
   const quoteCommand = quoteRequest.test(input.message);
   const asksPrice = !quoteCommand && (priceQuestion.test(input.message) || priceRequest.test(input.message));
   const wantsProduct = catalogRequest.test(input.message);
-  const context = state.pending?.category ? state.pending : state.criteria;
-  const followup = context?.category && !facts.category && !exactSku &&
+  const phrase = input.message.match(asksPrice ? namedPrice : namedSearch)?.[1];
+  const literalTerms = facts.category || exactSku || !phrase || (position >= 0 && catalogReference.test(input.message))
+    ? [] : checkedCatalogTerms(phrase);
+  const pendingSearch = Boolean(state.pending?.category || state.pending?.terms?.length);
+  const context = pendingSearch ? state.pending : state.criteria;
+  const followup = (context?.category || context?.terms?.length) && !facts.category && !exactSku && !literalTerms.length &&
     ((facts.application && applicationAnswer.test(input.message)) ||
       (facts.budget !== null && (facts.refinement || !state.pending || /^(?:do |maksymalnie )?\d/.test(input.message))) ||
       facts.cheaper || (context.category === 'paint' && /^(?:tylko )?(?:bial[ayemu]\w*|white)[.!? ]*$/.test(input.message)));
-  const pendingPrice = asksPrice && !exactSku && !facts.category && Boolean(state.pending?.category);
+  const pendingPrice = asksPrice && !exactSku && !facts.category && !literalTerms.length && pendingSearch;
   const explicitSearch = !quoteCommand && !asksPrice && (wantsProduct && facts.category ||
-    exactSku && (wantsProduct || normalize(exactSku) === input.message));
-  const directAction = asksPrice ? (exactSku || facts.category || pendingPrice ? 'search' : 'details') :
-    explicitSearch ? 'search' : !quoteCommand && followup ? (state.pending?.category ? 'search' : 'refine') :
+    exactSku && (wantsProduct || normalize(exactSku) === input.message) || literalTerms.length);
+  const directAction = asksPrice ? (exactSku || facts.category || pendingPrice || literalTerms.length ? 'search' : 'details') :
+    explicitSearch ? 'search' : !quoteCommand && followup ? (pendingSearch ? 'search' : 'refine') :
       !quoteCommand && catalogReference.test(input.message) ? 'details' : null;
   const turn = directAction
     ? { action: directAction, category: 'unknown', application: 'unknown', product: 0, answer: '' }
@@ -376,18 +383,23 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
   const action = !explicitSearch && adjustingPrevious && turn.action === 'search' ? 'refine' : turn.action;
   const previous = action === 'refine' ? state.criteria : null;
   const suggestedCategory = turn.category === 'unknown' ? null : turn.category;
-  const old = state.pending;
+  const freshGeneric = literalTerms.length > 0;
+  const old = freshGeneric ? null : state.pending;
   const requestedCategory = facts.category ?? (followup || pendingPrice ? context.category : suggestedCategory);
   const saved = !exactSku && old && (!old.category || !requestedCategory || old.category === requestedCategory) ? old : null;
   const category = facts.category ?? previous?.category ?? saved?.category ?? requestedCategory;
-  const lastCategory = !exactSku && category && state.criteria?.category === category &&
-    (explicitSearch || asksPrice || action === 'refine') ? state.criteria : null;
+  const sameCategory = (state.criteria?.category ?? null) === (category ?? null);
+  const lastCategory = !exactSku && !freshGeneric && sameCategory &&
+    ((category && (explicitSearch || asksPrice)) || action === 'refine') ? state.criteria : null;
   const indoorWallPaint = category === 'paint' && wallPaint.test(input.message) ? 'indoor' : null;
   const application = facts.application ?? indoorWallPaint ?? saved?.application ?? lastCategory?.application ??
     (turn.application === 'unknown' ? null : turn.application);
   const invalidBudget = facts.unknownBudget ||
     (facts.budget !== null && (facts.budget < 1 || facts.budget > 100_000_000));
-  const unsupportedConstraint = facts.unsupported || facts.technical;
+  // Generic requests match every retained word in public fields. Material
+  // names can be catalog terms in their own right; unsupported hard
+  // constraints still require clarification.
+  const unsupportedConstraint = facts.technical || (category && facts.unsupported);
   // Conversations saved before pending searches carried terms only kept the category.
   const previousPaintRequest = saved?.category === 'paint' && !saved.terms
     ? (state.messages ?? []).findLast(({ role, content }) => role === 'user' && factsFrom(normalize(content)).category)
@@ -395,13 +407,15 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
   const rememberedWhite = previousPaintRequest && factsFrom(normalize(previousPaintRequest.content)).category === 'paint' &&
     whitePaint.test(normalize(previousPaintRequest.content));
   const savedTerms = saved?.category === category ? saved?.terms : null;
-  const baseTerms = savedTerms?.length ? savedTerms : lastCategory?.terms ?? categoryTerms[category] ?? [];
+  const modelTerms = !category ? checkedCatalogTerms(turn.keywords) : [];
+  const baseTerms = freshGeneric ? literalTerms :
+    savedTerms?.length ? savedTerms : lastCategory?.terms ?? categoryTerms[category] ?? modelTerms;
   const terms = [...new Set([...baseTerms, ...(category === 'paint' &&
     (whitePaint.test(input.message) || rememberedWhite) ? ['biala'] : [])])];
   const rememberedBudget = saved?.maxPriceCents ?? lastCategory?.maxPriceCents ?? null;
   if (action === 'reply') {
     if (!facts.ambiguousApplication && !invalidBudget &&
-        (unsupportedConstraint || facts.budget !== null || facts.application || facts.category)) {
+        (unsupportedConstraint || facts.budget !== null || facts.application || facts.category || modelTerms.length)) {
       state.pending = { category, terms, application, maxPriceCents: facts.budget ?? rememberedBudget,
         unverifiedRequirement: unsupportedConstraint || Boolean(saved?.unverifiedRequirement) };
     }
@@ -428,7 +442,13 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
   const maxPriceCents = facts.budget ?? (referencePrice ? Math.min(referencePrice - 1, rememberedBudget ?? Infinity) :
     rememberedBudget);
   const criteria = { terms: exactSku ? [] : terms, sku: exactSku, application, maxPriceCents, category };
-  const results = await search(criteria, env);
+  let results = await search(criteria, env);
+  if (!results.length && directAction && !exactSku && !category && pl) {
+    const variants = polishTermVariants(terms);
+    if (variants.some((term, index) => term !== terms[index])) {
+      results = await search({ ...criteria, terms: variants }, env);
+    }
+  }
   Object.assign(state, { criteria, products: results, selectedSku: null, pending: null, pendingQuote: null });
   const catalog = results.length
     ? results.map((product) => '- ' + advisorProductLabel(product, pl)).join('\n')
