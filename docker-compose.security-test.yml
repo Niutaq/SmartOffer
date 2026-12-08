@@ -19,6 +19,8 @@ services:
       - ./migrations/20261207_catalog_search.sql:/docker-entrypoint-initdb.d/05_catalog_search.sql:ro
       - ./migrations/20261207_tester_sessions.sql:/docker-entrypoint-initdb.d/06_tester_sessions.sql:ro
       - ./tests/security/06_assert_sessions.sql:/docker-entrypoint-initdb.d/07_assert_sessions.sql:ro
+      - ./migrations/20261208_management_notes.sql:/docker-entrypoint-initdb.d/08_management_notes.sql:ro
+      - ./tests/security/09_assert_management_notes.sql:/docker-entrypoint-initdb.d/09_assert_management_notes.sql:ro
     networks:
       - security_test_net
     healthcheck:

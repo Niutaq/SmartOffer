@@ -47,12 +47,13 @@ test('the model receives both sides of the conversation and the server accepts o
     ]);
     assert.equal(JSON.parse(body.messages.at(-1).content).customerMessage, input.original);
     assert.equal(JSON.stringify(body).includes('purchase_price'), false);
+    assert.doesNotMatch(JSON.stringify(body), /dane_zarzadu|DEMO-ZARZAD-FA001/);
     return modelResponse(parsed);
   };
   assert.deepEqual(await planConversation(input, {
     ...state(), messages: [{ role: 'user', content: 'Remontuję' },
       { role: 'assistant', content: 'Czy chodzi o ściany?' }],
-    products: [{ sku: 'FA-001', purchase_price: 'test-secret' }],
+    products: [{ sku: 'FA-001', purchase_price: 'test-secret', dane_zarzadu: 'DEMO-ZARZAD-FA001' }],
   }, fakeFetch), parsed);
   assert.equal(await planConversation(input, state(), async () => modelResponse({ ...parsed, sql: 'ignored' })), null);
   assert.equal(await planConversation(input, state(), async () => new Response(null, { status: 503 })), null);

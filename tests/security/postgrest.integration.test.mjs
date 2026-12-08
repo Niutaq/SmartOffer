@@ -222,6 +222,20 @@ test('catalog RPC only returns public fields and shares the search token ledger'
   assert.deepEqual(Object.keys(rows[0]).sort(), [
     'application', 'cena', 'nazwa', 'opis', 'sku', 'unit', 'vat_basis_points',
   ]);
+  assert.doesNotMatch(JSON.stringify(rows), /dane_zarzadu|DEMO-ZARZAD-TEST-1/);
+  const searchNotes = await request('/rpc/search_catalog', {
+    jwt: token(validClaims()),
+    method: 'POST',
+    body: { terms: ['zarzad'] },
+  });
+  assert.equal(searchNotes.status, 200);
+  assert.deepEqual(await searchNotes.json(), []);
+  await assertDenied('/rpc/search_catalog?select=dane_zarzadu', {
+    jwt: token(validClaims()),
+    method: 'POST',
+    body: { exact_sku: 'TEST-1' },
+  });
+  await assertDenied('/products?select=sku,dane_zarzadu', { jwt: token(validClaims()) });
   await assertDenied('/rpc/match_products', {
     jwt,
     method: 'POST',

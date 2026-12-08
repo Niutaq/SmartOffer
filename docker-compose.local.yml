@@ -15,6 +15,8 @@ services:
       - ./tests/security/02_test_credentials.sql:/docker-entrypoint-initdb.d/04_local_credentials.sql:ro
       - ./migrations/20261207_tester_sessions.sql:/docker-entrypoint-initdb.d/05_tester_sessions.sql:ro
       - ./demo/tester-accounts.sql:/docker-entrypoint-initdb.d/06_tester_accounts.sql:ro
+      - ./migrations/20261208_management_notes.sql:/docker-entrypoint-initdb.d/07_management_notes.sql:ro
+      - ./demo/management-notes.sql:/docker-entrypoint-initdb.d/08_demo_management_notes.sql:ro
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "security_bootstrap", "-d", "smartoffer_local"]
       interval: 2s

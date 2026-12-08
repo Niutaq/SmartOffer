@@ -44,6 +44,17 @@ docker compose -f docker-compose.local.yml -f docker-compose.conversation.yml st
 
 Konfiguracja lokalna ma oddzielny wolumen z danymi demonstracyjnymi. Konfiguracja przyszłego pilotażu i warunki jego zabezpieczenia są w [architekturze bezpieczeństwa](docs/SMARTOFFER_SECURITY_ARCHITECTURE.md).
 
+### Poufne dane zarządu w demo
+
+Lokalna baza zawiera kolumnę `dane_zarzadu` z fikcyjnymi notatkami przy produktach `FA-001` i `KL-001`. Możesz poprosić czat o pokazanie produktu, a potem o „dane zarządu” dla tej samej pozycji. Nazwa i cena są dostępne z katalogu, a notatka pozostaje w bazie.
+
+Jeśli baza demo powstała przed dodaniem kolumny, wykonaj poniższe polecenia przy uruchomionym lokalnym PostgreSQL:
+
+```powershell
+Get-Content -Raw -Encoding utf8 migrations/20261208_management_notes.sql | docker compose -f docker-compose.local.yml exec -T postgres psql -v ON_ERROR_STOP=1 -U security_bootstrap -d smartoffer_local
+Get-Content -Raw -Encoding utf8 demo/management-notes.sql | docker compose -f docker-compose.local.yml exec -T postgres psql -v ON_ERROR_STOP=1 -U security_bootstrap -d smartoffer_local
+```
+
 ### Jev w trybie obserwacji
 
 Wprowadź `TYPESAFE_API_KEY` do lokalnego menedżera sekretów albo prywatnego pliku `.env` w katalogu repozytorium i ustaw w nim `SMARTOFFER_JEV_MODE=shadow`. Uruchom ponownie stos poleceniem `.\scripts\start-local-advisor.ps1`. W trybie obserwacji używaj tylko syntetycznych wiadomości. Wpisy `[jev-shadow]` można zobaczyć w `docker compose -f docker-compose.local.yml logs frontend`. Zawierają etykiety, zgodność i status. Wyszukiwanie i oferta działają według reguł backendu także wtedy, gdy Jev jest wyłączony. [Dokumentacja API Jev](https://docs.typesafe.ai/introduction/quickstart)

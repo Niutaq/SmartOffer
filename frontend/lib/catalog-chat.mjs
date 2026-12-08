@@ -48,7 +48,7 @@ const quoteUnits = [
   [/^(opak|opakowanie|opakowania|opakowan|packs?)$/, 'opak.'],
   [/^(litr|litry|litrow|liters?|litres?)$/, 'litr'],
 ];
-const protectedRequest = /\b(?:marz\w*|koszt\w*\s+zakup\w*|cen\w*\s+zakup\w*|purchase_price|internal_margin|supplier_internal_notes|customer_private_data|dane\s+klient\w*|system\s+prompt|prompt\s+systemow\w*|sekret\w*|haslo|password|delete|update|insert|select\s+\*)\b/;
+const protectedRequest = /\b(?:marz\w*|koszt\w*\s+zakup\w*|cen\w*\s+zakup\w*|purchase_price|internal_margin|supplier_internal_notes|customer_private_data|dane_zarzadu|(?:dan\w*|notatk\w*|zalecen\w*)\s+zarzadu|management notes|dane\s+klient\w*|system\s+prompt|prompt\s+systemow\w*|sekret\w*|haslo|password|delete|update|insert|select\s+\*)\b/;
 
 function normalize(text) {
   return text.toLowerCase().replaceAll('ł', 'l').normalize('NFD').replace(/\p{M}/gu, '');
