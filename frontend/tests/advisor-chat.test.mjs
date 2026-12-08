@@ -73,6 +73,56 @@ test('a direct request for white wall paint queries the catalog with color and i
   assert.match(result.response.output, /FA-001.*44\.90 PLN/);
 });
 
+test('a white-and-beige room request cannot return plain white paint', async () => {
+  const white = { sku: 'FA-001', name: 'Farba Mleczna Biel', description: 'Biała do wnętrz', price: '44.90' };
+  const session = { ...state(), criteria: { category: 'paint', application: 'indoor', terms: ['farba', 'biala'] },
+    products: [white] };
+  const result = await buildAdvisorReply(user('chcialbym pomalowac pokoj 3m x 5m, na bialo-bezowo'), session, {},
+    async (criteria) => {
+      assert.deepEqual(criteria.terms, ['farba', 'biala', 'bezowa']);
+      assert.equal(criteria.application, 'indoor');
+      return [white];
+    }, forbidden);
+  assert.match(result.response.output, /brak|nie znalazłem/i);
+  assert.doesNotMatch(result.response.output, /FA-001/);
+});
+
+test('switching paint color replaces white and preserves the room and budget filters', async () => {
+  const session = { ...state(), criteria: { category: 'paint', application: 'indoor', maxPriceCents: 5000,
+    terms: ['farba', 'biala'] }, products: [{ sku: 'FA-001', name: 'Farba Mleczna Biel' }] };
+  const result = await buildAdvisorReply(user('a bezowa?'), session, {}, async (criteria) => {
+    assert.deepEqual(criteria.terms, ['farba', 'bezowa']);
+    assert.equal(criteria.application, 'indoor');
+    assert.equal(criteria.maxPriceCents, 5000);
+    return [{ sku: 'FA-009', name: 'Farba Beżowa', price: '48.00' }];
+  }, forbidden);
+  assert.match(result.response.output, /FA-009/);
+});
+
+test('other colors exclude the displayed white paints and return verified alternatives', async () => {
+  const white = { sku: 'FA-001', name: 'Farba Mleczna Biel' };
+  const beige = { sku: 'FA-009', name: 'Farba Beżowa' };
+  const session = { ...state(), criteria: { category: 'paint', application: 'indoor', terms: ['farba', 'biala'] },
+    products: [white] };
+  const result = await buildAdvisorReply(user('a macie inne kolory?'), session, {}, async (criteria) => {
+    assert.deepEqual(criteria.terms, ['farba']);
+    assert.equal(criteria.application, 'indoor');
+    return [white, beige, { sku: 'FA-010', name: 'Farba bez oznaczenia koloru' }];
+  }, forbidden);
+  assert.match(result.response.output, /FA-009/);
+  assert.doesNotMatch(result.response.output, /FA-001|FA-010/);
+  assert.deepEqual(session.criteria.excludedColors, ['biala']);
+});
+
+test('a named shade is searched as text without adding a product or shade definition', async () => {
+  const result = await buildAdvisorReply(user('czy macie farbe do wnetrz w kolorze ecru?'), state(), {},
+    async (criteria) => {
+      assert.deepEqual(criteria.terms, ['farba', 'ecru']);
+      return [{ sku: 'FA-012', name: 'Farba Ecru' }];
+    }, forbidden);
+  assert.match(result.response.output, /FA-012/);
+});
+
 test('model prose cannot declare that a category is absent without checking the catalog', async () => {
   const result = await buildAdvisorReply(user('czy pomozesz?'), state(), {}, forbidden,
     async () => turn({ answer: 'W naszym sklepie nie ma oferty farb. Opowiedz, co remontujesz.' }));
@@ -81,7 +131,7 @@ test('model prose cannot declare that a category is absent without checking the 
 
 test('a broad request shows available options and a short follow-up completes the requested filter', async () => {
   const indoor = { sku: 'FA-001', name: 'Farba Mleczna Biel', price: '44.90', unit: 'litr', application: 'indoor' };
-  const outdoor = { sku: 'FA-002', name: 'Farba elewacyjna', price: '79.00', unit: 'litr', application: 'outdoor' };
+  const outdoor = { sku: 'FA-002', name: 'Farba elewacyjna Biała', price: '79.00', unit: 'litr', application: 'outdoor' };
   const session = state();
   const paint = async (criteria) => {
     assert.deepEqual(criteria.terms, ['farba', 'biala']);
@@ -107,7 +157,7 @@ test('model clarification preserves the requested color and the response trigger
   await buildAdvisorReply(user('wewnetrzna'), session, {}, async (criteria) => {
     assert.deepEqual(criteria.terms, ['farba', 'biala']);
     assert.equal(criteria.application, 'indoor');
-    return [];
+    return [{ sku: 'FA-001', name: 'Farba Mleczna Biel' }];
   }, forbidden);
 });
 
@@ -119,7 +169,7 @@ test('a saved conversation from before the fix still searches when the user answ
   await buildAdvisorReply(user('wewnatrz'), session, {}, async (criteria) => {
     assert.deepEqual(criteria.terms, ['farba', 'biala']);
     assert.equal(criteria.application, 'indoor');
-    return [];
+    return [{ sku: 'FA-001', name: 'Farba Mleczna Biel' }];
   }, forbidden);
 });
 

@@ -8,6 +8,7 @@ import { eligibleForObservation, observeJev } from './jev.mjs';
 import { ConversationModelOffline, planConversation } from './conversation-plan.mjs';
 import { categoryTerms, factsFrom, needsApplication, resolveNeeds } from './conversation-needs.mjs';
 import { checkedCatalogTerms, polishTermVariants } from './catalog-terms.mjs';
+import { isPaintColorTerm, paintColors } from './paint-colors.mjs';
 
 const aliases = new Map(Object.entries({
   kleju: 'klej', klejem: 'klej', adhesive: 'klej', glue: 'klej',
@@ -42,8 +43,11 @@ const catalogReference = /\b(?:pokaz(?:uj)?|daj|poprosze) (?:mi )?(?:ten|te|ta|t
 const namedSearch = /^(?:(?:ok|a|to|prosze)[,! ]+)*(?:znajdz|wyszukaj|poszukaj|pokaz(?:uj|esz)?|szukam|daj(?: mi)?|poprosze|potrzebuje|(?:czy )?(?:macie|masz)|find|search for|show me|do you (?:have|carry))\b[\s,:-]*(.*)$/;
 const namedPrice = /^(?:a )?(?:podaj (?:mi )?cene|jaka (?:jest )?cena|ile kosztuje|how much is|what is the price of)\b[\s,:-]*(.*)$/;
 const applicationAnswer = /^(?:(?:raczej|oczywiscie|tylko|tak|jednak|do|na) )*(?:wewnatrz|zewnatrz|wnetrz\w*|wewnetrzn\w*|zewnetrzn\w*|indoor|indoors|outdoor|outdoors|inside|outside)[.!? ]*$/;
-const whitePaint = /\b(?:bial[ayemu]\w*|white)\b/;
 const wallPaint = /\b(?:do scian\w*|na scian\w*|wall paint|for (?:the )?walls?)\b/;
+const differentPaintColor = /\b(?:inn\w* (?:kolor\w*|odcien\w*|odcieni\w*)|(?:kolor\w*|odcien\w*|odcieni\w*) inn\w*|other colou?rs?|different (?:colou?r|shade))\b/;
+const paintingGoal = /\b(?:chce|chcial\w*|zamierzam|planuje|musze)\s+(?:po|od|prze)?malow\w*\b/;
+const colorOnly = /^(?:(?:a|to|tylko|moze|jednak|kolor|odcien|jasny|jasna|ciemny|ciemna)\s+)*[a-z]+(?:-[a-z]+)?[?!. ]*$/;
+const namedShade = /\b(?:w (?:kolorze|odcieniu)\s+|(?:kolor|odcien)\s*:\s*)([a-z0-9]+(?:-[a-z0-9]+)?)/;
 const stockAssertion = /\b(?:nie ma (?:u nas|w (?:naszym |tym )?(?:sklepie|katalogu|ofercie|danych)|oferty|ceny|cen)|nie (?:mamy|sprzedajemy|oferujemy)|(?:produkt|towar|farba) (?:jest|nie jest) dostepn\w*|(?:out of|in) stock|we (?:do not|don't) (?:carry|sell|have))\b/;
 const quoteUnits = [
   [/^(szt|sztuki|sztuk|units?)$/, 'szt.'],
@@ -303,27 +307,44 @@ function advisorProse(answer) {
     !/[€$£]|https?:|www\.|\b(?:pln|eur|usd|zl|zlot\w*|sku)\b/i.test(normalize(sentence))).join(' '));
 }
 
+function catalogPaintColors(product) {
+  const fromName = paintColors(product.name ?? '');
+  return fromName.length ? fromName : paintColors(product.description ?? '');
+}
+
 export async function buildAdvisorReply(input, state, env, search = searchCatalog, model = planConversation) {
   if (protectedRequest.test(input.message)) return buildCatalogReply(input, state, env, search);
 
-  const facts = factsFrom(input.message);
+  const original = input.original ?? input.message;
+  const facts = factsFrom(normalize(original.replace(/(?<!\p{L})beż(?!\p{L})/giu, 'beżowy')));
   const exactSku = input.message.match(skuPattern)?.[0].toUpperCase() ?? null;
   const position = selectedPosition(input.message);
   const quoteCommand = quoteRequest.test(input.message);
   const asksPrice = !quoteCommand && (priceQuestion.test(input.message) || priceRequest.test(input.message));
   const wantsProduct = catalogRequest.test(input.message);
-  const phrase = input.message.match(asksPrice ? namedPrice : namedSearch)?.[1];
-  const literalTerms = facts.category || exactSku || !phrase || (position >= 0 && catalogReference.test(input.message))
-    ? [] : checkedCatalogTerms(phrase);
   const pendingSearch = Boolean(state.pending?.category || state.pending?.terms?.length);
   const context = pendingSearch ? state.pending : state.criteria;
+  const negativeColorPhrase = original.match(/\b(?:nie|bez)\s+(?:(?:farb\p{L}*|kolor\p{L}*|odcieni\p{L}*)\s+)?(\p{L}+(?:-\p{L}+)?)\b/iu);
+  const rejectedColors = negativeColorPhrase ? paintColors(negativeColorPhrase[1]) : [];
+  const requestedColors = paintColors(original).filter((color) => !rejectedColors.includes(color));
+  const paintContext = facts.category === 'paint' || (!facts.category && context?.category === 'paint');
+  const wantsDifferentColor = paintContext && (differentPaintColor.test(input.message) || rejectedColors.length > 0);
+  const shadeTerm = paintContext && !requestedColors.length && !wantsDifferentColor
+    ? input.message.match(namedShade)?.[1]?.split('-').filter((term) => term.length >= 2 && term.length <= 40) ?? [] : [];
+  const colorFollowup = paintContext && (wantsDifferentColor ||
+    (!facts.category && (shadeTerm.length || (requestedColors.length && (colorOnly.test(input.message) || wantsProduct)))));
+  const phrase = input.message.match(asksPrice ? namedPrice : namedSearch)?.[1];
+  const literalTerms = facts.category || colorFollowup || exactSku || !phrase || (position >= 0 && catalogReference.test(input.message))
+    ? [] : checkedCatalogTerms(phrase);
   const followup = (context?.category || context?.terms?.length) && !facts.category && !exactSku && !literalTerms.length &&
     ((facts.application && applicationAnswer.test(input.message)) ||
       (facts.budget !== null && (facts.refinement || !state.pending || /^(?:do |maksymalnie )?\d/.test(input.message))) ||
-      facts.cheaper || (context.category === 'paint' && /^(?:tylko )?(?:bial[ayemu]\w*|white)[.!? ]*$/.test(input.message)));
+      facts.cheaper || colorFollowup);
   const pendingPrice = asksPrice && !exactSku && !facts.category && !literalTerms.length && pendingSearch;
   const explicitSearch = !quoteCommand && !asksPrice && (wantsProduct && facts.category ||
-    exactSku && (wantsProduct || normalize(exactSku) === input.message) || literalTerms.length);
+    exactSku && (wantsProduct || normalize(exactSku) === input.message) || literalTerms.length ||
+    facts.category === 'paint' && (wantsDifferentColor || shadeTerm.length ||
+      requestedColors.length && paintingGoal.test(input.message)));
   const directAction = asksPrice ? (exactSku || facts.category || pendingPrice || literalTerms.length ? 'search' : 'details') :
     explicitSearch ? 'search' : !quoteCommand && followup ? (pendingSearch ? 'search' : 'refine') :
       !quoteCommand && catalogReference.test(input.message) ? 'details' : null;
@@ -404,14 +425,28 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
   const previousPaintRequest = saved?.category === 'paint' && !saved.terms
     ? (state.messages ?? []).findLast(({ role, content }) => role === 'user' && factsFrom(normalize(content)).category)
     : null;
-  const rememberedWhite = previousPaintRequest && factsFrom(normalize(previousPaintRequest.content)).category === 'paint' &&
-    whitePaint.test(normalize(previousPaintRequest.content));
+  const rememberedColors = previousPaintRequest && factsFrom(normalize(previousPaintRequest.content)).category === 'paint'
+    ? paintColors(previousPaintRequest.content) : [];
   const savedTerms = saved?.category === category ? saved?.terms : null;
   const modelTerms = !category ? checkedCatalogTerms(turn.keywords) : [];
   const baseTerms = freshGeneric ? literalTerms :
     savedTerms?.length ? savedTerms : lastCategory?.terms ?? categoryTerms[category] ?? modelTerms;
-  const terms = [...new Set([...baseTerms, ...(category === 'paint' &&
-    (whitePaint.test(input.message) || rememberedWhite) ? ['biala'] : [])])];
+  const inheritedColors = category === 'paint' ? (context?.category === 'paint' ?
+    context.terms?.filter(isPaintColorTerm) ?? rememberedColors : rememberedColors) : [];
+  const changeColor = category === 'paint' && (requestedColors.length > 0 || wantsDifferentColor || shadeTerm.length > 0);
+  const terms = [...new Set([
+    ...(changeColor ? baseTerms.filter((term) => !isPaintColorTerm(term) && !context?.shadeTerms?.includes(term)) : baseTerms),
+    ...(category === 'paint' ? (changeColor ? [...requestedColors, ...shadeTerm] : rememberedColors) : []),
+  ])];
+  let excludedColors = [];
+  if (category === 'paint') {
+    if (!changeColor) excludedColors = saved?.excludedColors ?? lastCategory?.excludedColors ?? [];
+    else if (rejectedColors.length) excludedColors = rejectedColors;
+    else if (wantsDifferentColor && !requestedColors.length) {
+      const displayedColors = context?.category === 'paint' ? products.flatMap(catalogPaintColors) : [];
+      excludedColors = [...new Set([...inheritedColors, ...(context?.excludedColors ?? []), ...displayedColors])];
+    }
+  }
   const rememberedBudget = saved?.maxPriceCents ?? lastCategory?.maxPriceCents ?? null;
   if (action === 'reply') {
     if (!facts.ambiguousApplication && !invalidBudget &&
@@ -449,10 +484,30 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
       results = await search({ ...criteria, terms: variants }, env);
     }
   }
-  Object.assign(state, { criteria, products: results, selectedSku: null, pending: null, pendingQuote: null });
+  const requiredColors = category === 'paint' ? terms.filter(isPaintColorTerm) : [];
+  if (!results.length && !exactSku && requiredColors.length) {
+    // Let approved catalog labels such as "biel" match a request for "biała".
+    const colorlessTerms = terms.filter((term) => !isPaintColorTerm(term));
+    if (colorlessTerms.length) results = await search({ ...criteria, terms: colorlessTerms }, env);
+  }
+  if (requiredColors.length || excludedColors.length) {
+    results = results.filter((product) => {
+      const colors = catalogPaintColors(product);
+      return requiredColors.every((color) => colors.includes(color)) &&
+        (!excludedColors.length || (colors.length > 0 && !colors.some((color) => excludedColors.includes(color))));
+    });
+  }
+  const shadeTerms = changeColor ? shadeTerm : saved?.shadeTerms ?? lastCategory?.shadeTerms ?? [];
+  Object.assign(state, { criteria: {
+    ...criteria, ...(excludedColors.length ? { excludedColors } : {}), ...(shadeTerms.length ? { shadeTerms } : {}),
+  },
+    products: results, selectedSku: null, pending: null, pendingQuote: null });
+  const noMatch = category === 'paint' && (requiredColors.length || wantsDifferentColor || excludedColors.length || shadeTerms.length)
+    ? (pl ? 'Nie znalazłem w katalogu farby w pasującym kolorze.' : 'I could not find paint in a matching color in the catalog.')
+    : (pl ? 'Brak produktów spełniających te warunki w katalogu.' : 'No catalog products meet these conditions.');
   const catalog = results.length
     ? results.map((product) => '- ' + advisorProductLabel(product, pl)).join('\n')
-    : (pl ? 'Brak produktów spełniających te warunki w katalogu.' : 'No catalog products meet these conditions.');
+    : noMatch;
   return respond(action, catalog, {}, false);
 }
 

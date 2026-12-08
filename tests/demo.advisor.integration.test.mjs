@@ -60,6 +60,15 @@ test('real catalog returns white paint, narrows application and answers with the
   const repeated = await send('POST', 'To daj mi tę białą farbę.');
   assert.match(repeated.output, /FA-001/);
   assert.doesNotMatch(repeated.output, /FA-002/);
+  const mixed = await send('POST', 'Chciałbym pomalować pokój 3m x 5m, na biało-beżowo.');
+  assert.match(mixed.output, /nie znalazłem.*pasującym kolorze/i);
+  assert.doesNotMatch(mixed.output, /FA-001|FA-002/);
+  const otherColors = await send('POST', 'A macie inne kolory?');
+  assert.match(otherColors.output, /nie znalazłem.*pasującym kolorze/i);
+  assert.doesNotMatch(otherColors.output, /FA-001|FA-002/);
+  const beige = await send('POST', 'A beżowa?');
+  assert.match(beige.output, /nie znalazłem.*pasującym kolorze/i);
+  assert.doesNotMatch(beige.output, /FA-001|FA-002/);
   assert.match((await send('POST', 'TO POKAŻ TEN KLEJ')).output, /KL-001/);
   const indoorGlue = await send('POST', 'Wewnętrzny');
   assert.match(indoorGlue.output, /KL-001/);
