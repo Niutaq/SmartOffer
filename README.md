@@ -4,10 +4,6 @@ An AI sales assistant for B2B construction materials (**AB Bechcicki**). It turn
 
 Built for the **UGotIT** competition. The local Compose stack below is the supported entry point. Production HTTPS belongs at the AWS edge - locally the app is `http://127.0.0.1:3100`.
 
-![SmartOffer chat and quote preview](docs/images/smartoffer-chat-quote.png)
-
-![Printable quote with net/VAT/gross](docs/images/smartoffer-print-quote.png)
-
 ## What works today (local demo)
 
 | Layer | Stack | Role |
