@@ -1,0 +1,62 @@
+# Isolated synthetic P1 security test stack. Run with:
+# docker compose -p smartoffer-p1-security -f docker-compose.security-test.yml up --build
+# This project uses its own internal network and project-prefixed volume. No
+# database port is published; PostgREST is bound to loopback for the HTTP tests.
+services:
+  postgres:
+    image: pgvector/pgvector:pg15
+    environment:
+      POSTGRES_USER: security_bootstrap
+      POSTGRES_PASSWORD: security-test-only-bootstrap-password
+      POSTGRES_DB: smartoffer_security_test
+    volumes:
+      - security_test_db:/var/lib/postgresql/data
+      - ./tests/security/00_fixture.sql:/docker-entrypoint-initdb.d/00_fixture.sql:ro
+      - ./migrations/20261124_p1_postgresql_roles.sql:/docker-entrypoint-initdb.d/01_p1_roles.sql:ro
+      - ./tests/security/02_test_credentials.sql:/docker-entrypoint-initdb.d/02_test_credentials.sql:ro
+      - ./tests/security/03_assert_roles.sql:/docker-entrypoint-initdb.d/03_assert_roles.sql:ro
+      - ./tests/security/04_test_default_privileges.sql:/docker-entrypoint-initdb.d/04_test_default_privileges.sql:ro
+      - ./migrations/20261207_catalog_search.sql:/docker-entrypoint-initdb.d/05_catalog_search.sql:ro
+      - ./migrations/20261207_tester_sessions.sql:/docker-entrypoint-initdb.d/06_tester_sessions.sql:ro
+      - ./tests/security/06_assert_sessions.sql:/docker-entrypoint-initdb.d/07_assert_sessions.sql:ro
+      - ./migrations/20261208_management_notes.sql:/docker-entrypoint-initdb.d/08_management_notes.sql:ro
+      - ./tests/security/09_assert_management_notes.sql:/docker-entrypoint-initdb.d/09_assert_management_notes.sql:ro
+    networks:
+      - security_test_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U security_bootstrap -d smartoffer_security_test"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  postgrest:
+    image: postgrest/postgrest:v16.5
+    environment:
+      PGRST_DB_URI: postgres://smartoffer_authenticator:security-test-only-authenticator-password@postgres:5432/smartoffer_security_test
+      PGRST_DB_SCHEMAS: smartoffer_api
+      PGRST_DB_EXTRA_SEARCH_PATH: smartoffer_private,public
+      PGRST_DB_ANON_ROLE: smartoffer_anon
+      PGRST_DB_PRE_REQUEST: smartoffer_private.check_search_jwt
+      PGRST_DB_CONFIG: "false"
+      PGRST_DB_TX_END: commit
+      PGRST_DB_MAX_ROWS: "10"
+      PGRST_DB_AGGREGATES_ENABLED: "false"
+      PGRST_OPENAPI_MODE: disabled
+      PGRST_JWT_SECRET: security-test-only-jwt-secret-not-for-any-other-environment
+      PGRST_JWT_AUD: smartoffer-postgrest
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3301:3000"
+    networks:
+      - security_test_net
+      - loopback_access
+
+networks:
+  security_test_net:
+    internal: true
+  loopback_access:
+
+volumes:
+  security_test_db:

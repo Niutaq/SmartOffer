@@ -5,12 +5,28 @@ import { SidebarNav } from '@/components/sidebar-nav';
 import { ChatPanel, type QuoteData } from '@/components/chat-panel';
 import { QuotePreview } from '@/components/quote-preview';
 import { MobileNav } from '@/components/mobile-nav';
-import { PanelRightClose, PanelRightOpen } from 'lucide-react';
+import { PanelRightOpen } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { TesterGate } from '@/components/tester-gate';
 
 export default function Page() {
+  return (
+    <TesterGate>
+      <Shop />
+    </TesterGate>
+  );
+}
+
+const quoteDefaults = {
+  pl: { client: 'Nowy Klient', project: 'Wycena' },
+  en: { client: 'New Client', project: 'Quote' },
+} as const;
+
+function Shop() {
   const [lang, setLang] = useState<'pl' | 'en'>('pl');
   const [isMounted, setIsMounted] = useState(false);
+  const [mobilePanel, setMobilePanel] = useState<'chat' | 'quote'>('chat');
+  const [showQuoteView, setShowQuoteView] = useState(true);
   const [quote, setQuote] = useState<QuoteData>(() => ({
     id:
       'QT-' +
@@ -19,8 +35,8 @@ export default function Page() {
       Math.floor(Math.random() * 10000)
         .toString()
         .padStart(4, '0'),
-    client: 'Nowy Klient',
-    project: 'Wycena',
+    client: quoteDefaults.pl.client,
+    project: quoteDefaults.pl.project,
     items: [],
     subtotal: '0.00',
     tax: '0.00',
@@ -34,62 +50,73 @@ export default function Page() {
     setIsMounted(true);
   }, []);
 
-  const handleQuoteChange = (field: keyof QuoteData, value: string) => {
-    setQuote((prev) => {
-      return { ...prev, [field]: value };
-    });
+  // Swap only stock placeholders when the UI language changes; keep custom edits.
+  const changeLang = (language: 'pl' | 'en') => {
+    setLang(language);
+    const next = quoteDefaults[language];
+    const placeholders = [quoteDefaults.pl, quoteDefaults.en];
+    setQuote((prev) => ({
+      ...prev,
+      client: placeholders.some(({ client }) => client === prev.client) ? next.client : prev.client,
+      project: placeholders.some(({ project }) => project === prev.project) ? next.project : prev.project,
+    }));
   };
 
-  const [activeTab, setActiveTab] = useState('chat');
-  const [showQuotePanel, setShowQuotePanel] = useState(true);
+  const handleQuoteChange = (field: keyof QuoteData, value: string) => {
+    setQuote((prev) => ({ ...prev, [field]: value }));
+  };
 
   if (!isMounted) return null;
 
   return (
-    <div className="flex h-dvh overflow-hidden bg-background">
-      <div className="hidden md:flex no-print">
-        <SidebarNav active={activeTab} setActive={setActiveTab} lang={lang} />
+    <div className="flex h-full min-h-0 overflow-hidden bg-background">
+      <div className="hidden md:flex no-print shrink-0">
+        <SidebarNav active="chat" setActive={() => setMobilePanel('chat')} lang={lang} />
       </div>
 
-      <div className="flex flex-1 min-w-0 pb-14 md:pb-0 relative">
-        <div className="flex-1 flex flex-col min-w-0 bg-background no-print">
-          {activeTab === 'chat' ? (
-            <ChatPanel onQuoteUpdate={setQuote} lang={lang} setLang={setLang} />
-          ) : (
-            <div className="flex flex-col h-full items-center justify-center text-muted-foreground p-10 text-center">
-              <h2 className="text-xl font-bold">Moduł w przygotowaniu</h2>
-            </div>
-          )}
-        </div>
-
-        <button
-          onClick={() => setShowQuotePanel(!showQuotePanel)}
+      <div className="relative flex flex-1 min-w-0 min-h-0 pb-14 md:pb-0">
+        <div
           className={cn(
-            'absolute z-50 p-2 rounded-full bg-background border border-border shadow-lg text-secondary hover:bg-muted transition-all duration-300 hidden md:flex no-print',
-            showQuotePanel
-              ? 'xl:right-112. lg:right-102.5 xl:right-112.5 top-24'
-              : 'right-4 top-24',
+            'flex min-h-0 min-w-0 flex-1 flex-col bg-background no-print',
+            mobilePanel === 'quote' && 'hidden md:flex',
           )}
         >
-          {showQuotePanel ? <PanelRightClose size={18} /> : <PanelRightOpen size={18} />}
-        </button>
+          <ChatPanel onQuoteUpdate={setQuote} lang={lang} setLang={changeLang} />
+        </div>
+
+        {!showQuoteView && (
+          <button
+            type="button"
+            onClick={() => setShowQuoteView(true)}
+            className="absolute z-30 right-4 top-20 hidden rounded-full border border-border bg-background p-2 text-secondary shadow-md transition-colors hover:bg-muted md:flex no-print"
+            title={lang === 'pl' ? 'Pokaż ofertę' : 'Show quote'}
+          >
+            <PanelRightOpen size={18} />
+          </button>
+        )}
 
         <div
           className={cn(
-            'transition-all duration-300 ease-in-out border-l border-border flex flex-col bg-muted/5 print:w-full print:border-none',
-            showQuotePanel
-              ? 'w-full md:w-95 lg:w-105 xl:w-115'
-              : 'w-0 opacity-0 pointer-events-none print:w-full print:opacity-100',
+            'min-h-0 flex-col border-border bg-muted/5 print:flex print:w-full print:border-none',
+            mobilePanel === 'quote' ? 'flex w-full' : 'hidden',
+            showQuoteView
+              ? 'md:flex md:w-[23.75rem] lg:w-[26.25rem] xl:w-[28.75rem] md:border-l'
+              : 'md:hidden',
           )}
         >
-          <QuotePreview quote={quote} lang={lang} onQuoteChange={handleQuoteChange} />
+          <QuotePreview
+            quote={quote}
+            lang={lang}
+            onQuoteChange={handleQuoteChange}
+            onHide={() => setShowQuoteView(false)}
+          />
         </div>
       </div>
 
       <div className="no-print">
         <MobileNav
-          activePanel={activeTab === 'chat' ? 'chat' : 'quote'}
-          onPanelChange={(p) => setActiveTab(p === 'chat' ? 'chat' : 'quotes')}
+          activePanel={mobilePanel}
+          onPanelChange={setMobilePanel}
           quoteActive={quote.items.length > 0}
           lang={lang}
         />

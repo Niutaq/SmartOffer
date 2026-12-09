@@ -1,18 +1,12 @@
 'use client';
 
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 import { useTheme } from 'next-themes';
 import Image from 'next/image';
 import {
   Send,
-  Paperclip,
-  MoreVertical,
   User,
-  ImageIcon,
-  FileUp,
-  X,
   Trash2,
-  LogOut,
   Sun,
   Moon,
   Globe,
@@ -21,17 +15,17 @@ import { cn } from '@/lib/utils';
 
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { toast } from 'sonner';
 
 interface Message {
   id: string;
   role: 'assistant' | 'user';
   content: string;
   timestamp: string;
-  attachments?: { name: string; type: string; data?: string }[];
+  kind?: 'error';
 }
 
 export interface QuoteItem {
+  sku: string;
   name: string;
   qty: string;
   unit: string;
@@ -74,315 +68,276 @@ export function ChatPanel({ onQuoteUpdate, lang, setLang }: ChatPanelProps) {
 
   const [messages, setMessages] = useState<Message[]>(initialMessages);
   const [input, setInput] = useState('');
-  const [attachments, setAttachments] = useState<{ name: string; type: string; data?: string }[]>(
-    [],
-  );
-  const [showAttachMenu, setShowAttachMenu] = useState(false);
-  const [showOptionsMenu, setShowOptionsMenu] = useState(false);
   const [isTyping, setIsTyping] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const pendingRequest = useRef(false);
+  const [loadingHistory, setLoadingHistory] = useState(true);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const scrollToBottom = useCallback(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, []);
 
-  const clearChat = () => {
-    setMessages(initialMessages);
-    setShowOptionsMenu(false);
-    window.location.reload(); // Najbezpieczniejszy reset
-  };
+  const now = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-  const parseQuoteFromContent = (content: string) => {
-    const rows = content.split('\n');
-    const items: QuoteItem[] = [];
+  const pushError = useCallback((text: string) => {
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `err-${Date.now()}`,
+        role: 'assistant',
+        kind: 'error',
+        content: text,
+        timestamp: now(),
+      },
+    ]);
+    setTimeout(scrollToBottom, 50);
+  }, [scrollToBottom]);
 
-    rows.forEach((row) => {
-      // Wykrywanie tabeli (pipes) lub list z cenami
-      if (
-        (row.includes('|') && !row.includes('---') && !row.toLowerCase().includes('produkt')) ||
-        /\d+,\d{2}\s*zł/i.test(row)
-      ) {
-        const cols = row.includes('|')
-          ? row
-              .split('|')
-              .map((c) => c.trim())
-              .filter(Boolean)
-          : row
-              .split(/\t|\s{2,}/)
-              .map((p) => p.trim())
-              .filter(Boolean);
-
-        if (cols.length >= 3) {
-          const name = cols[0];
-          const qty = cols.find((c) => /\d+\s*(szt|op|m2|l)/i.test(c)) || '1';
-          const pricePart = cols[cols.length - 1];
-          const cleanPrice = pricePart.replace(/[^0-9,.]/g, '').replace(',', '.');
-
-          if (name && !isNaN(parseFloat(cleanPrice))) {
-            items.push({ name, qty, unit: '', price: cleanPrice });
-          }
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/api/chat', { cache: 'no-store', signal: controller.signal })
+      .then(async (response) => {
+        if (response.status === 401) {
+          window.location.reload();
+          return;
         }
-      }
-    });
+        if (!response.ok) throw new Error(t.loadError);
+        const history = await response.json();
+        if (controller.signal.aborted) return;
+        const savedQuote = history.quote;
+        onQuoteUpdate((prev) => savedQuote
+          ? { ...prev, ...savedQuote }
+          : { ...prev, items: [], subtotal: '0.00', tax: '0.00', total: '0.00' });
+        if (history.messages?.length) {
+          setMessages(history.messages.map((message: Pick<Message, 'role' | 'content'>, index: number) => ({
+            ...message,
+            id: `saved-${index}`,
+            timestamp: '',
+          })));
+          setTimeout(scrollToBottom, 50);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) pushError(t.loadError);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingHistory(false);
+      });
+    return () => controller.abort();
+  }, [onQuoteUpdate, pushError, scrollToBottom, t.loadError]);
 
-    if (items.length === 0) return null;
-
-    const subtotal = items.reduce((sum, item) => sum + (parseFloat(item.price) || 0), 0);
-    const tax = subtotal * 0.23;
-    const total = subtotal + tax;
-
-    return {
-      items,
-      subtotal: subtotal.toLocaleString('pl-PL', { minimumFractionDigits: 2 }),
-      tax: tax.toLocaleString('pl-PL', { minimumFractionDigits: 2 }),
-      total: total.toLocaleString('pl-PL', { minimumFractionDigits: 2 }),
-    };
+  const clearChat = async () => {
+    if (loadingHistory || pendingRequest.current) return;
+    pendingRequest.current = true;
+    try {
+      const response = await fetch('/api/chat', { method: 'DELETE' });
+      if (!response.ok) throw new Error(t.resetError);
+      setMessages(initialMessages);
+      onQuoteUpdate((prev) => ({ ...prev, items: [], subtotal: '0.00', tax: '0.00', total: '0.00' }));
+      setInput('');
+    } catch {
+      pushError(t.resetError);
+    } finally {
+      pendingRequest.current = false;
+    }
   };
 
   const handleSend = async () => {
-    if (!input.trim() && attachments.length === 0) return;
-
-    const currentAttachments = [...attachments];
-    const userMsg: Message = {
-      id: Date.now().toString(),
+    const message = input.trim();
+    if (loadingHistory || !message || pendingRequest.current) return;
+    pendingRequest.current = true;
+    const messageId = crypto.randomUUID();
+    setMessages((prev) => [...prev, {
+      id: messageId,
       role: 'user',
-      content: input,
-      timestamp: new Date().toLocaleTimeString([], {
-        hour: '2-digit',
-        minute: '2-digit',
-      }),
-      attachments: currentAttachments.length > 0 ? currentAttachments : undefined,
-    };
-
-    setMessages((prev) => [...prev, userMsg]);
+      content: message,
+      timestamp: now(),
+    }]);
     setInput('');
-    setAttachments([]);
     setIsTyping(true);
     setTimeout(scrollToBottom, 50);
 
     try {
-      const formData = new FormData();
-      const fullMessage =
-        input + (currentAttachments.length ? ` [Załącznik: ${currentAttachments[0].name}]` : '');
-      formData.append('message', fullMessage);
-      formData.append('lang', lang);
-
-      // Wybieramy pierwszy obraz jako 'file' dla endpointu Vision
-      if (currentAttachments.length > 0) {
-        const att = currentAttachments[0];
-        if (att.data) {
-          const res = await fetch(att.data);
-          const blob = await res.blob();
-          formData.append('file', blob, att.name);
-        }
-      }
-
       const response = await fetch('/api/chat', {
         method: 'POST',
-        body: formData,
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ message, lang }),
       });
-
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Błąd');
-
-      const aiContent = data.output || data.message || 'Błąd asystenta.';
-      const aiMsg: Message = {
-        id: (Date.now() + 1).toString(),
+      let data: { error?: string; output?: string; quote?: Pick<QuoteData, 'items' | 'subtotal' | 'tax' | 'total'> } = {};
+      try {
+        data = await response.json();
+      } catch {
+        data = {};
+      }
+      if (response.status === 401) {
+        window.location.reload();
+        return;
+      }
+      if (!response.ok) throw new Error(data.error || t.sendError);
+      if (typeof data.output !== 'string' || !data.output.trim()) {
+        throw new Error(t.emptyError);
+      }
+      setMessages((prev) => [...prev, {
+        id: `${Date.now()}-assistant`,
         role: 'assistant',
-        content: aiContent,
-        timestamp: new Date().toLocaleTimeString([], {
-          hour: '2-digit',
-          minute: '2-digit',
-        }),
-      };
-
-      setMessages((prev) => [...prev, aiMsg]);
-
-      const parsed = parseQuoteFromContent(aiContent);
-      if (parsed) onQuoteUpdate((prev: QuoteData) => ({ ...prev, ...parsed }));
-    } catch (error: unknown) {
-      toast.error((error as Error).message || 'Wystąpił nieznany błąd');
+        content: data.output!,
+        timestamp: now(),
+      }]);
+      if (data.quote) onQuoteUpdate((prev) => ({ ...prev, ...data.quote }));
+    } catch (error) {
+      const text = error instanceof Error ? error.message : t.sendError;
+      pushError(text);
     } finally {
+      pendingRequest.current = false;
       setIsTyping(false);
       setTimeout(scrollToBottom, 50);
     }
   };
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (files) {
-      const processed = await Promise.all(
-        Array.from(files).map(async (file) => {
-          // Precyzyjne otypowanie obietnicy (Promise)
-          return new Promise<{ name: string; type: string; data?: string }>((resolve) => {
-            const reader = new FileReader();
-            reader.onloadend = () => {
-              resolve({
-                name: file.name,
-                type: file.type.startsWith('image/') ? 'image' : 'document',
-                // Zrzutowanie wyniku na stringa (Base64), aby pasowało do interfejsu
-                data: reader.result ? (reader.result as string) : undefined,
-              });
-            };
-            reader.readAsDataURL(file);
-          });
-        }),
-      );
-      setAttachments((prev) => [...prev, ...processed]);
-      // Reset input value to allow selecting the same file again
-      e.target.value = '';
-    }
-    setShowAttachMenu(false);
-  };
-
   return (
-    <div className="flex flex-col h-full bg-background no-print">
-      <header className="flex items-center justify-between px-6 h-16 border-b border-border bg-background shadow-sm z-10">
-        <div className="flex items-center gap-3">
-          <div className="relative">
-            <div className="w-10 h-10 rounded-full bg-white dark:bg-slate-200 flex items-center justify-center shadow-md overflow-hidden border border-border">
-              <Image src="/panel_logo.png" alt="Logo" width={38} height={38} />
-            </div>
-            <div className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-500 border-2 border-background" />
+    <div className="relative flex h-full min-h-0 flex-col bg-background no-print">
+      <header className="relative z-50 flex h-16 shrink-0 items-center justify-between border-b border-border bg-background px-4 md:px-6">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-full bg-black ring-1 ring-border">
+            <Image
+              src="/logo.png"
+              alt="AB Bechcicki"
+              width={80}
+              height={80}
+              sizes="40px"
+              quality={100}
+              unoptimized
+              className="h-full w-full object-contain"
+              priority
+            />
+            <span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-background" />
           </div>
-          <div>
-            <h2 className="text-sm font-bold text-secondary leading-tight">{t.assistantName}</h2>
-            <p className="text-[10px] font-bold text-primary uppercase">
-              AB Bechcicki &middot; Online
+          <div className="min-w-0">
+            <h2 className="truncate text-sm font-semibold leading-tight tracking-tight text-secondary">
+              {t.assistantName}
+            </h2>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-primary">
+              SmartOffer · Demo
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <button
+            type="button"
             onClick={() => setLang(lang === 'pl' ? 'en' : 'pl')}
-            className="w-10 h-8 rounded-lg flex items-center justify-center text-secondary border border-border bg-card shadow-sm"
+            className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-border bg-card px-2.5 text-secondary transition-colors hover:bg-muted"
+            title={lang === 'pl' ? 'Język' : 'Language'}
           >
-            <Globe className="w-4 h-4 mr-1" />
-            <span className="text-[10px] font-bold uppercase">{lang}</span>
+            <Globe className="h-4 w-4" />
+            <span className="text-[10px] font-semibold uppercase">{lang}</span>
           </button>
           <button
+            type="button"
             onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-            className="w-8 h-8 rounded-lg flex items-center justify-center text-secondary border border-border bg-card shadow-sm"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-card text-secondary transition-colors hover:bg-muted"
+            title={lang === 'pl' ? 'Motyw' : 'Theme'}
           >
-            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
-          <div className="relative">
-            <button
-              onClick={() => setShowOptionsMenu(!showOptionsMenu)}
-              className="w-8 h-8 rounded-lg flex items-center justify-center text-secondary border border-border bg-card shadow-sm"
-            >
-              <MoreVertical className="w-4 h-4" />
-            </button>
-            {showOptionsMenu && (
-              <div className="absolute right-0 top-10 w-48 bg-popover border border-border rounded-xl shadow-xl z-50 p-1.5 animate-in fade-in zoom-in duration-200">
-                <button
-                  onClick={clearChat}
-                  className="flex items-center gap-3 w-full px-3 py-2 rounded-lg text-destructive hover:bg-destructive/10"
-                >
-                  <Trash2 className="w-4 h-4" />
-                  {t.clearChat}
-                </button>
-                <button
-                  onClick={() => window.location.reload()}
-                  className="flex items-center gap-3 w-full px-3 py-2 rounded-lg text-secondary hover:bg-muted"
-                >
-                  <LogOut className="w-4 h-4" />
-                  {t.endChat}
-                </button>
-              </div>
-            )}
-          </div>
+          <button
+            type="button"
+            onClick={clearChat}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-card text-destructive transition-colors hover:bg-destructive/10"
+            title={t.clearChat}
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
         </div>
       </header>
-      <div className="flex-1 overflow-y-auto px-6 py-6 space-y-6 bg-slate-50/30 dark:bg-background/40 custom-scrollbar">
+
+      <div className="relative z-0 flex-1 space-y-5 overflow-y-auto bg-slate-50/40 px-4 py-5 custom-scrollbar dark:bg-background/40 md:px-6">
         {messages.map((msg) => (
           <div
             key={msg.id}
             className={cn(
-              'flex gap-3 max-w-[95%] md:max-w-[85%]',
+              'flex max-w-[95%] gap-3 md:max-w-[85%]',
               msg.role === 'user' ? 'ml-auto flex-row-reverse' : '',
             )}
           >
             <div
               className={cn(
-                'w-8 h-8 rounded-full flex items-center justify-center shrink-0 mt-0.5 shadow-sm overflow-hidden border border-border',
-                msg.role === 'assistant' ? 'bg-white p-1' : 'bg-primary',
+                'mt-0.5 h-8 w-8 shrink-0 overflow-hidden rounded-full',
+                msg.role === 'assistant'
+                  ? 'relative bg-black ring-1 ring-border'
+                  : 'flex items-center justify-center bg-primary text-primary-foreground',
               )}
             >
               {msg.role === 'assistant' ? (
-                <Image src="/logo.png" alt="AI" width={24} height={24} />
+                <Image
+                  src="/logo.png"
+                  alt="AI"
+                  width={64}
+                  height={64}
+                  sizes="32px"
+                  quality={100}
+                  unoptimized
+                  className="h-full w-full object-contain"
+                />
               ) : (
-                <User className="w-4 h-4 text-white" />
+                <User className="h-4 w-4" strokeWidth={2} />
               )}
             </div>
-            <div className="flex flex-col gap-1">
+            <div className="flex min-w-0 flex-col gap-1">
               <div
                 className={cn(
-                  'rounded-2xl px-4 py-3 shadow-md',
-                  msg.role === 'assistant'
-                    ? 'bg-card border border-border rounded-tl-md'
-                    : 'bg-secondary text-white rounded-tr-md',
+                  'rounded-2xl px-4 py-3 shadow-sm',
+                  msg.kind === 'error'
+                    ? 'rounded-tl-md border border-destructive/30 bg-destructive/5 text-destructive'
+                    : msg.role === 'assistant'
+                      ? 'rounded-tl-md border border-border bg-card text-foreground'
+                      : 'rounded-tr-md bg-secondary text-secondary-foreground',
                 )}
               >
-                <div className="text-[13px] leading-relaxed markdown-content">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
+                <div className="markdown-content break-words">
+                  {msg.role === 'user' || msg.kind === 'error' ? (
+                    <p className="whitespace-pre-wrap">{msg.content}</p>
+                  ) : (
+                    <ReactMarkdown remarkPlugins={[remarkGfm]} disallowedElements={['img', 'a']} unwrapDisallowed>
+                      {msg.content}
+                    </ReactMarkdown>
+                  )}
                 </div>
-                {msg.attachments && msg.attachments.length > 0 && (
-                  <div className="mt-2 pt-2 border-t border-white/10 flex flex-wrap gap-2">
-                    {msg.attachments.map((att, i) => (
-                      <div
-                        key={i}
-                        className="flex items-center gap-1.5 px-2 py-1 rounded bg-black/10 text-[10px] font-medium"
-                      >
-                        {att.type === 'image' ? (
-                          <ImageIcon className="w-3 h-3" />
-                        ) : (
-                          <FileUp className="w-3 h-3" />
-                        )}
-                        <span className="truncate max-w-30">{att.name}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
               </div>
-              <p className="text-[10px] text-muted-foreground px-1">{msg.timestamp}</p>
+              {msg.timestamp ? (
+                <p className="px-1 text-[10px] text-muted-foreground">{msg.timestamp}</p>
+              ) : null}
             </div>
           </div>
         ))}
         {isTyping && (
           <div className="flex gap-3">
-            <div className="w-8 h-8 rounded-full bg-white border border-border p-1 flex items-center justify-center">
-              <Image src="/logo.png" alt="AI" width={24} height={24} />
+            <div className="relative mt-0.5 h-8 w-8 shrink-0 overflow-hidden rounded-full bg-black ring-1 ring-border">
+              <Image
+                src="/logo.png"
+                alt="AI"
+                width={64}
+                height={64}
+                sizes="32px"
+                quality={100}
+                unoptimized
+                className="h-full w-full object-contain"
+              />
             </div>
-            <div className="bg-card border border-border rounded-2xl rounded-tl-md px-4 py-3 shadow-sm flex gap-1 items-center">
-              <span className="w-1.5 h-1.5 rounded-full bg-secondary/40 animate-bounce [animation-delay:-0.3s]" />
-              <span className="w-1.5 h-1.5 rounded-full bg-secondary/40 animate-bounce [animation-delay:-0.15s]" />
-              <span className="w-1.5 h-1.5 rounded-full bg-secondary/40 animate-bounce" />
+            <div className="flex items-center gap-1.5 rounded-2xl rounded-tl-md border border-border bg-card px-4 py-3 shadow-sm">
+              <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-secondary/40 [animation-delay:-0.3s]" />
+              <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-secondary/40 [animation-delay:-0.15s]" />
+              <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-secondary/40" />
             </div>
           </div>
         )}
         <div ref={messagesEndRef} />
       </div>
-      {attachments.length > 0 && (
-        <div className="px-6 py-2 border-t border-border bg-background flex flex-wrap gap-2">
-          {attachments.map((att, i) => (
-            <div
-              key={i}
-              className="flex items-center gap-2 px-2 py-1 rounded-lg bg-muted text-xs border border-border"
-            >
-              <span>{att.name}</span>
-              <button onClick={() => setAttachments((prev) => prev.filter((_, idx) => idx !== i))}>
-                <X className="w-3 h-3" />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-      <div className="px-4 pb-4 pt-2 shrink-0 bg-background border-t border-border">
-        <div className="flex flex-col bg-background border border-border rounded-2xl shadow-lg focus-within:ring-2 focus-within:ring-primary/20 overflow-hidden">
+
+      <div className="relative z-10 shrink-0 border-t border-border bg-background px-4 pb-4 pt-3">
+        <div className="flex flex-col rounded-2xl border border-border bg-card shadow-sm transition-[box-shadow,border-color] focus-within:border-secondary/40 focus-within:ring-2 focus-within:ring-secondary/15">
           <textarea
             value={input}
+            maxLength={500}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
@@ -391,48 +346,19 @@ export function ChatPanel({ onQuoteUpdate, lang, setLang }: ChatPanelProps) {
               }
             }}
             placeholder={t.placeholder}
-            className="w-full bg-transparent border-0 resize-y text-[13px] focus:outline-none min-h-30 max-h-100 p-4 custom-scrollbar"
+            rows={3}
+            className="custom-scrollbar max-h-40 min-h-[4.5rem] w-full resize-none border-0 bg-transparent p-4 text-[13px] leading-relaxed placeholder:text-muted-foreground focus:outline-none"
           />
-          <div className="flex items-center justify-between px-3 py-2 bg-slate-50/50 dark:bg-slate-900/20 border-t border-border/50">
-            {}
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => setShowAttachMenu(!showAttachMenu)}
-                className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-muted text-secondary hover:bg-secondary/5 text-[12px] font-medium transition-colors"
-              >
-                <Paperclip className="w-4 h-4" />
-                <span>{t.attachFile}</span>
-              </button>
-
-              {showAttachMenu && (
-                <button
-                  onClick={() => {
-                    fileInputRef.current?.click();
-                    setShowAttachMenu(false);
-                  }}
-                  className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-background border border-border text-secondary hover:bg-muted text-[12px] font-medium transition-all animate-in fade-in slide-in-from-left-2 shadow-sm"
-                >
-                  <ImageIcon className="w-4 h-4 text-primary" />
-                  <span>{t.fileOrImage}</span>
-                </button>
-              )}
-            </div>
-
-            <input
-              ref={fileInputRef}
-              type="file"
-              className="hidden"
-              onChange={handleFileChange}
-              multiple
-            />
-
+          <div className="flex items-center justify-between gap-3 border-t border-border/60 bg-muted/30 px-3 py-2.5">
+            <span className="text-[11px] tabular-nums text-muted-foreground">{input.length}/500</span>
             <button
+              type="button"
               onClick={handleSend}
-              disabled={!input.trim() && attachments.length === 0}
-              className="px-4 py-1.5 rounded-xl flex items-center gap-2 bg-primary text-white shadow-md hover:opacity-90 transition-all disabled:opacity-50 disabled:shadow-none font-bold text-[13px]"
+              disabled={loadingHistory || !input.trim() || isTyping}
+              className="inline-flex h-9 items-center gap-2 rounded-xl bg-primary px-4 text-[13px] font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:pointer-events-none disabled:opacity-40"
             >
               <span>{t.send}</span>
-              <Send className="w-3.5 h-3.5" />
+              <Send className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
@@ -443,27 +369,25 @@ export function ChatPanel({ onQuoteUpdate, lang, setLang }: ChatPanelProps) {
 
 const translations = {
   pl: {
-    welcome: 'Witaj w AB Bechcicki! Jestem Twoim asystentem. W czym mogę Ci dzisiaj pomóc?',
+    welcome: 'Cześć! Opowiedz, co remontujesz lub naprawiasz, a pomogę dobrać materiał.',
     assistantName: 'Asystent Sprzedaży',
     clearChat: 'Wyczyść czat',
-    endChat: 'Zakończ sesję',
     placeholder: 'Opisz swoje potrzeby...',
-    voiceError: 'Błąd mikrofonu.',
-    voiceNetworkError: 'Błąd sieci mikrofonu. Wymagane HTTPS.',
-    attachFile: 'Załącz',
-    fileOrImage: 'Plik / Zdjęcie',
     send: 'Wyślij',
+    resetError: 'Nie udało się rozpocząć nowej rozmowy.',
+    sendError: 'Nie udało się wysłać wiadomości.',
+    loadError: 'Nie udało się wczytać rozmowy.',
+    emptyError: 'Czat nie zwrócił odpowiedzi. Spróbuj ponownie za chwilę.',
   },
   en: {
-    welcome: 'Welcome to AB Bechcicki! I am your assistant. How can I help you today?',
+    welcome: 'Hello! Tell me what you are renovating or repairing, and I will help you choose a material.',
     assistantName: 'Sales Assistant',
     clearChat: 'Clear chat',
-    endChat: 'End Session',
     placeholder: 'Describe your needs...',
-    voiceError: 'Mic error.',
-    voiceNetworkError: 'Mic error. HTTPS required.',
-    attachFile: 'Attach',
-    fileOrImage: 'File / Image',
     send: 'Send',
+    resetError: 'Could not start a new conversation.',
+    sendError: 'Could not send the message.',
+    loadError: 'Could not load the conversation.',
+    emptyError: 'The chat returned no answer. Please try again in a moment.',
   },
 };

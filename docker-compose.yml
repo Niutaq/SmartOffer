@@ -3,33 +3,55 @@ services:
     image: pgvector/pgvector:pg15
     container_name: wegotit-db
     environment:
-      POSTGRES_USER: ${DB_USER}
-      POSTGRES_PASSWORD: ${DB_PASS}
+      POSTGRES_USER: ${DB_BOOTSTRAP_USER:?Set the trusted database bootstrap role}
+      POSTGRES_PASSWORD: ${DB_BOOTSTRAP_PASSWORD:?Set the bootstrap password from the secret manager}
       POSTGRES_DB: ${DB_NAME}
-    ports:
-      - "127.0.0.1:${DB_PORT}:5432"
     volumes:
       - db_data:/var/lib/postgresql/data
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${DB_BOOTSTRAP_USER} -d ${DB_NAME}"]
       interval: 5s
       timeout: 5s
       retries: 5
+    networks: [database, sessions]
 
   api:
-    image: postgrest/postgrest
+    image: postgrest/postgrest:v16.5
     container_name: wegotit-api
-    ports:
-      - "8080:3000"
     environment:
-      PGRST_DB_URI: postgres://${DB_USER}:${DB_PASS}@postgres:5432/${DB_NAME}
-      PGRST_DB_SCHEMA: public
-      PGRST_DB_ANON_ROLE: ${DB_USER}
+      PGRST_DB_URI: postgres://smartoffer_authenticator:${POSTGREST_AUTHENTICATOR_PASSWORD:?Set the authenticator password after applying the role migration}@postgres:5432/${DB_NAME}
+      PGRST_DB_SCHEMAS: smartoffer_api
+      PGRST_DB_EXTRA_SEARCH_PATH: smartoffer_private,public
+      PGRST_DB_ANON_ROLE: smartoffer_anon
+      PGRST_DB_PRE_REQUEST: smartoffer_private.check_search_jwt
+      PGRST_DB_CONFIG: "false"
+      PGRST_DB_TX_END: commit
+      PGRST_DB_MAX_ROWS: "10"
+      PGRST_DB_AGGREGATES_ENABLED: "false"
+      PGRST_OPENAPI_MODE: disabled
+      PGRST_JWT_SECRET: ${PGRST_JWT_SECRET:?Set a private PostgREST JWT signing secret}
+      PGRST_JWT_AUD: smartoffer-postgrest
     depends_on:
       postgres:
         condition: service_healthy
     restart: unless-stopped
+    networks: [database, search]
+
+  catalog-mcp:
+    build:
+      context: ./frontend
+      dockerfile: catalog-mcp/Dockerfile
+    environment:
+      SMARTOFFER_MCP_TOKEN: ${SMARTOFFER_MCP_TOKEN:?Set a private MCP service token}
+      POSTGREST_SERVICE_URL: ${POSTGREST_SERVICE_URL:?Set the private HTTPS PostgREST service URL}
+      POSTGREST_JWT_SECRET: ${PGRST_JWT_SECRET:?Set a private PostgREST JWT signing secret}
+      SMARTOFFER_EMBEDDING_DIMENSIONS: ${SMARTOFFER_EMBEDDING_DIMENSIONS:-1536}
+      AI_GATEWAY_KEY: ${AI_GATEWAY_KEY:-}
+    depends_on:
+      - api
+    restart: unless-stopped
+    networks: [catalog_tools, search, catalog_egress]
 
   frontend:
     build:
@@ -37,12 +59,32 @@ services:
       dockerfile: Dockerfile
     container_name: wegotit-frontend
     ports:
-      - "80:3000"
+      - "127.0.0.1:3100:3000"
     environment:
-      - NEXT_PUBLIC_API_URL=http://localhost:8080 
+      SMARTOFFER_CHAT_MODE: ${SMARTOFFER_CHAT_MODE:-advisor}
+      SMARTOFFER_PUBLIC_ORIGIN: ${SMARTOFFER_PUBLIC_ORIGIN:?Set the public HTTPS origin}
+      SMARTOFFER_MCP_TOKEN: ${SMARTOFFER_MCP_TOKEN:?Set a private MCP service token}
+      SMARTOFFER_SESSION_DATABASE_URL: ${SMARTOFFER_SESSION_DATABASE_URL:?Set the TLS session store URL}
+      SMARTOFFER_SESSION_DATABASE_CA_PEM: ${SMARTOFFER_SESSION_DATABASE_CA_PEM:-}
+      SMARTOFFER_DECISION_MODEL: ${SMARTOFFER_DECISION_MODEL:-gemini-decision-1}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      SMARTOFFER_SEARCH_TOKEN: ${SMARTOFFER_SEARCH_TOKEN:-}
     depends_on:
-      - api
+      - catalog-mcp
     restart: unless-stopped
+    networks: [ui, catalog_tools, sessions]
+
+networks:
+  ui:
+  catalog_egress:
+  catalog_tools:
+    internal: true
+  database:
+    internal: true
+  search:
+    internal: true
+  sessions:
+    internal: true
 
 volumes:
   db_data:

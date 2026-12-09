@@ -1,13 +1,14 @@
 'use client';
 
-import { Download, Copy, FileText, Printer } from 'lucide-react';
+import { Download, Copy, FileText, Printer, PanelRightClose } from 'lucide-react';
 import type { QuoteData } from './chat-panel';
-import { toast } from 'sonner';
+import { displayUnit } from '../lib/units.mjs';
 
 interface QuotePreviewProps {
   quote: QuoteData | null;
   lang: 'pl' | 'en';
   onQuoteChange: (field: keyof QuoteData, value: string) => void;
+  onHide?: () => void;
 }
 
 const translations = {
@@ -22,15 +23,28 @@ const translations = {
     dateLabel: 'Data złożenia',
     items: 'Pozycje Materiałowe',
     subtotal: 'Suma netto',
-    tax: 'VAT (23%)',
+    tax: 'VAT',
     total: 'SUMA BRUTTO',
     download: 'Pobierz CSV',
     print: 'Drukuj',
     copy: 'Kopiuj link',
     downloadSuccess: 'Pobrano plik CSV',
     linkSuccess: 'Link skopiowany',
-    companyInfo: 'AB Bechcicki Sp. z o.o.',
-    companyDetails: 'ul. Opolska 182, 52-014 Wrocław',
+    companyInfo: 'SmartOffer Demo',
+    companyDetails: 'Syntetyczny katalog produktów',
+    printTitle: 'OFERTA',
+    printNo: 'Nr',
+    printDate: 'Data',
+    printLp: 'Lp.',
+    printProduct: 'Produkt',
+    printQty: 'Ilość',
+    printUnitPrice: 'Cena jednostkowa',
+    printFooter1:
+      'Oferta handlowa przygotowana przez Asystenta AI AB Bechcicki. Dokument nie stanowi oferty w rozumieniu Kodeksu Cywilnego.',
+    printFooter2: 'Oferta demonstracyjna na podstawie syntetycznych cen katalogowych.',
+    printGenerated: 'Wygenerowano',
+    csvHeader: 'SKU,Produkt,Ilosc,Jednostka,Cena jednostkowa PLN',
+    csvFilePrefix: 'oferta',
   },
   en: {
     title: 'Quote Preview',
@@ -43,19 +57,32 @@ const translations = {
     dateLabel: 'Submission Date',
     items: 'Material Items',
     subtotal: 'Net total',
-    tax: 'VAT (23%)',
+    tax: 'VAT',
     total: 'TOTAL GROSS',
     download: 'Download CSV',
     print: 'Print',
     copy: 'Copy link',
     downloadSuccess: 'CSV file downloaded',
     linkSuccess: 'Link copied',
-    companyInfo: 'AB Bechcicki Sp. z o.o.',
-    companyDetails: 'ul. Opolska 182, 52-014 Wrocław',
+    companyInfo: 'SmartOffer Demo',
+    companyDetails: 'Synthetic product catalog',
+    printTitle: 'QUOTE',
+    printNo: 'No.',
+    printDate: 'Date',
+    printLp: '#',
+    printProduct: 'Product',
+    printQty: 'Qty',
+    printUnitPrice: 'Unit price',
+    printFooter1:
+      'Commercial quote prepared by the AB Bechcicki AI Assistant. This document is not a binding offer under civil law.',
+    printFooter2: 'Demo quote based on synthetic catalog prices.',
+    printGenerated: 'Generated',
+    csvHeader: 'SKU,Product,Qty,Unit,Unit price PLN',
+    csvFilePrefix: 'quote',
   },
 };
 
-export function QuotePreview({ quote, lang, onQuoteChange }: QuotePreviewProps) {
+export function QuotePreview({ quote, lang, onQuoteChange, onHide }: QuotePreviewProps) {
   const t = translations[lang];
 
   const handlePrint = () => {
@@ -64,17 +91,23 @@ export function QuotePreview({ quote, lang, onQuoteChange }: QuotePreviewProps) 
 
   const handleDownload = () => {
     if (!quote) return;
-    const headers = 'Produkt,Ilosc,Cena\n';
-    const rows = quote.items.map((item) => `${item.name},${item.qty},${item.price}`).join('\n');
-    const csvContent = 'data:text/csv;charset=utf-8,' + headers + rows;
-    const encodedUri = encodeURI(csvContent);
+    const field = (value: string) => {
+      const safe = /^\s*[=+\-@]|^[\t\r\n]/.test(value) ? `'${value}` : value;
+      return `"${safe.replaceAll('"', '""')}"`;
+    };
+    const rows = quote.items.map(({ sku, name, qty, unit, price }) =>
+      [sku, name, qty, displayUnit(unit, lang), price].map(field).join(','));
+    const url = URL.createObjectURL(new Blob(
+      [[t.csvHeader, ...rows].join('\r\n')],
+      { type: 'text/csv;charset=utf-8' },
+    ));
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `oferta_${quote.id}.csv`);
+    link.setAttribute('href', url);
+    link.setAttribute('download', `${t.csvFilePrefix}_${quote.id}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    toast.success(t.downloadSuccess);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   if (!quote) {
@@ -96,11 +129,21 @@ export function QuotePreview({ quote, lang, onQuoteChange }: QuotePreviewProps) 
   return (
     <div className="flex flex-col h-full bg-background overflow-hidden print:bg-white print:overflow-visible">
       {/* Tylko ekran - nagłówek */}
-      <header className="flex items-center justify-between px-5 h-16 border-b border-border shrink-0 print:hidden">
-        <div>
-          <h2 className="text-sm font-semibold text-foreground">{t.title}</h2>
+      <header className="flex items-center justify-between gap-3 px-5 h-16 border-b border-border shrink-0 print:hidden">
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold tracking-tight text-foreground">{t.title}</h2>
           <p className="text-[11px] text-muted-foreground">{t.liveDoc}</p>
         </div>
+        {onHide ? (
+          <button
+            type="button"
+            onClick={onHide}
+            className="hidden md:inline-flex w-8 h-8 items-center justify-center rounded-lg border border-border bg-card text-secondary hover:bg-muted transition-colors"
+            title={lang === 'pl' ? 'Ukryj ofertę' : 'Hide quote'}
+          >
+            <PanelRightClose className="w-4 h-4" />
+          </button>
+        ) : null}
       </header>
 
       {/* Kontener treści - kluczowy dla druku */}
@@ -115,8 +158,10 @@ export function QuotePreview({ quote, lang, onQuoteChange }: QuotePreviewProps) 
                     src="/logo.png"
                     alt="Logo"
                     style={{
-                      width: '160px',
-                      height: 'auto',
+                      width: '96px',
+                      height: '96px',
+                      objectFit: 'contain',
+                      display: 'block',
                       marginBottom: '15px',
                     }}
                   />
@@ -139,7 +184,7 @@ export function QuotePreview({ quote, lang, onQuoteChange }: QuotePreviewProps) 
                       fontSize: '28px',
                     }}
                   >
-                    OFERTA
+                    {t.printTitle}
                   </div>
                   <div
                     style={{
@@ -149,9 +194,9 @@ export function QuotePreview({ quote, lang, onQuoteChange }: QuotePreviewProps) 
                       marginTop: '5px',
                     }}
                   >
-                    Nr: {quote.id}
+                    {t.printNo}: {quote.id}
                   </div>
-                  <div style={{ color: '#000', fontSize: '12px' }}>Data: {today}</div>
+                  <div style={{ color: '#000', fontSize: '12px' }}>{t.printDate}: {today}</div>
                 </td>
               </tr>
             </tbody>
@@ -216,7 +261,7 @@ export function QuotePreview({ quote, lang, onQuoteChange }: QuotePreviewProps) 
                   <div className="flex-1">
                     <p className="text-[12px] font-bold text-foreground">{item.name}</p>
                     <p className="text-[11px] text-muted-foreground">
-                      {item.qty} {item.unit}
+                      {item.sku} · {item.qty} {displayUnit(item.unit, lang)}
                     </p>
                   </div>
                   <div className="text-right">
@@ -239,7 +284,7 @@ export function QuotePreview({ quote, lang, onQuoteChange }: QuotePreviewProps) 
                     color: '#666',
                   }}
                 >
-                  Lp.
+                  {t.printLp}
                 </th>
                 <th
                   style={{
@@ -249,7 +294,7 @@ export function QuotePreview({ quote, lang, onQuoteChange }: QuotePreviewProps) 
                     color: '#666',
                   }}
                 >
-                  Produkt
+                  {t.printProduct}
                 </th>
                 <th
                   style={{
@@ -259,7 +304,7 @@ export function QuotePreview({ quote, lang, onQuoteChange }: QuotePreviewProps) 
                     color: '#666',
                   }}
                 >
-                  Ilość
+                  {t.printQty}
                 </th>
                 <th
                   style={{
@@ -269,7 +314,7 @@ export function QuotePreview({ quote, lang, onQuoteChange }: QuotePreviewProps) 
                     color: '#666',
                   }}
                 >
-                  Wartość
+                  {t.printUnitPrice}
                 </th>
               </tr>
             </thead>
@@ -284,7 +329,7 @@ export function QuotePreview({ quote, lang, onQuoteChange }: QuotePreviewProps) 
                       fontWeight: 'bold',
                     }}
                   >
-                    {item.name}
+                    {item.name} ({item.sku})
                   </td>
                   <td
                     style={{
@@ -293,7 +338,7 @@ export function QuotePreview({ quote, lang, onQuoteChange }: QuotePreviewProps) 
                       textAlign: 'center',
                     }}
                   >
-                    {item.qty}
+                    {item.qty} {displayUnit(item.unit, lang)}
                   </td>
                   <td
                     style={{
@@ -339,41 +384,42 @@ export function QuotePreview({ quote, lang, onQuoteChange }: QuotePreviewProps) 
 
         {/* Stopka druku */}
         <div className="hidden print:block mt-20 pt-10 border-t border-gray-300 text-[10px] text-gray-500">
-          <p>
-            Oferta handlowa przygotowana przez Asystenta AI AB Bechcicki. Dokument nie stanowi
-            oferty w rozumieniu Kodeksu Cywilnego.
-          </p>
-          <p className="mt-1">
-            Wszystkie ceny są cenami katalogowymi i wymagają potwierdzenia u opiekuna handlowego.
-          </p>
-          <p className="mt-4 font-bold">Wygenerowano: {new Date().toLocaleString()}</p>
+          <p>{t.printFooter1}</p>
+          <p className="mt-1">{t.printFooter2}</p>
+          <p className="mt-4 font-bold">{t.printGenerated}: {new Date().toLocaleString()}</p>
         </div>
       </div>
 
       <div className="p-4 border-t border-border shrink-0 print:hidden">
         <div className="flex gap-2">
           <button
+            type="button"
             onClick={handleDownload}
-            className="flex-1 h-9 rounded-lg flex items-center justify-center gap-2 bg-secondary text-secondary-foreground hover:opacity-90 transition-colors shadow-sm"
+            className="flex-1 h-9 rounded-lg inline-flex items-center justify-center gap-2 bg-secondary text-secondary-foreground text-sm font-semibold hover:opacity-90 transition-opacity"
             title={t.download}
           >
             <Download className="w-4 h-4" />
             <span>{t.download}</span>
           </button>
           <button
+            type="button"
             onClick={handlePrint}
-            className="flex-1 h-9 rounded-lg flex items-center justify-center gap-2 bg-primary text-primary-foreground hover:opacity-90 transition-colors shadow-sm"
+            className="flex-1 h-9 rounded-lg inline-flex items-center justify-center gap-2 bg-primary text-primary-foreground text-sm font-semibold hover:opacity-90 transition-opacity"
             title={t.print}
           >
             <Printer className="w-4 h-4" />
             <span>{t.print}</span>
           </button>
           <button
-            className="w-9 h-9 rounded-lg flex items-center justify-center bg-muted text-muted-foreground hover:text-foreground transition-colors border border-border"
+            type="button"
+            className="w-9 h-9 rounded-lg inline-flex items-center justify-center bg-muted text-muted-foreground hover:text-foreground transition-colors border border-border"
             title={t.copy}
-            onClick={() => {
-              navigator.clipboard.writeText(window.location.href);
-              toast.success(t.linkSuccess);
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(window.location.href);
+              } catch {
+                // Silent fail — no toast over the quote document.
+              }
             }}
           >
             <Copy className="w-4 h-4" />

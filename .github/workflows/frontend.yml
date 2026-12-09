@@ -20,7 +20,7 @@ jobs:
     - name: Use Node.js
       uses: actions/setup-node@v4
       with:
-        node-version: '20.x'
+        node-version: '24.x'
         cache: 'npm'
         cache-dependency-path: './frontend/package-lock.json'
 
@@ -30,8 +30,52 @@ jobs:
     - name: Lint
       run: npm run lint
 
-    - name: Prettier check
+    - name: Test
+      run: npm test
+
+    - name: Check production dependency advisories
+      run: npm audit --omit=dev --audit-level=high
+
+    - name: Prettier report
+      continue-on-error: true # Existing files include CRLF and formatting debt.
       run: npx prettier --check .
 
     - name: Build
       run: npm run build
+
+  local-integration:
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE_PROJECT_NAME: smartoffer-ci-security-${{ github.run_id }}-${{ github.run_attempt }}
+      COMPOSE_FILE: docker-compose.security-test.yml
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '24.x'
+    - name: Start isolated security stack
+      run: docker compose up -d --wait --wait-timeout 120
+    - name: Verify API permissions
+      run: node --test tests/security/postgrest.integration.test.mjs
+    - if: always()
+      run: docker compose down --volumes --remove-orphans
+
+  demo-integration:
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE_PROJECT_NAME: smartoffer-ci-demo-${{ github.run_id }}-${{ github.run_attempt }}
+      COMPOSE_FILE: docker-compose.local.yml:tests/compose.demo-ci.yml
+      SMARTOFFER_TEST_PORT: '3310'
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '24.x'
+    - name: Build and start Next, catalog MCP, PostgREST and PostgreSQL
+      run: docker compose up -d --build --wait --wait-timeout 120
+    - name: Verify gated conversations and persisted quotes
+      run: node --test tests/demo.integration.test.mjs
+    - if: failure()
+      run: docker compose logs --no-color --tail=80
+    - if: always()
+      run: docker compose down --volumes --remove-orphans

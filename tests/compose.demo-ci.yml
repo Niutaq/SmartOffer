@@ -1,0 +1,16 @@
+# Use after docker-compose.local.yml, with a fresh project-prefixed volume.
+# Paths are relative to the base file. Only the outbound Decision call is faked.
+services:
+  postgres:
+    volumes:
+      - ./tests/fixtures/demo-catalog.sql:/docker-entrypoint-initdb.d/07_ci_catalog.sql:ro
+  frontend:
+    environment:
+      SMARTOFFER_CHAT_MODE: catalog
+      SMARTOFFER_DECISION_MODEL: gemini-decision-1
+      GEMINI_API_KEY: synthetic-ci-decision-key
+      NODE_OPTIONS: --require=/opt/smartoffer-test/jev-provider.cjs
+    volumes:
+      - ./tests/fixtures/jev-provider.cjs:/opt/smartoffer-test/jev-provider.cjs:ro
+    ports: !override
+      - "127.0.0.1:${SMARTOFFER_TEST_PORT:-3310}:3000"

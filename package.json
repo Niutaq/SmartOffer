@@ -1,0 +1,10 @@
+{
+  "name": "smartoffer",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start:local": "node scripts/start-local-advisor.mjs",
+    "test:advisor": "node --test frontend/tests/advisor-chat.test.mjs",
+    "stop:local": "docker compose -f docker-compose.local.yml -f docker-compose.conversation.yml stop"
+  }
+}

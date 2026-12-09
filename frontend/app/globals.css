@@ -35,8 +35,8 @@
 }
 
 @theme inline {
-  --font-sans: 'Inter', 'sans-serif';
-  --font-mono: 'Inter', 'sans-serif';
+  --font-sans: var(--font-app), 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Code', 'Segoe UI Mono', monospace;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -56,8 +56,18 @@
   * {
     @apply border-border;
   }
+  html,
   body {
-    @apply bg-background text-foreground font-sans;
+    @apply h-full;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+  }
+  button,
+  input,
+  textarea,
+  select {
+    @apply font-sans;
   }
 }
 
@@ -71,6 +81,22 @@
   @apply bg-muted-foreground/20 rounded-full;
 }
 
+.markdown-content {
+  @apply font-sans text-[13px] leading-relaxed text-inherit;
+}
+.markdown-content p {
+  @apply my-0;
+}
+.markdown-content p + p {
+  @apply mt-2;
+}
+.markdown-content ul,
+.markdown-content ol {
+  @apply my-2 pl-4;
+}
+.markdown-content li + li {
+  @apply mt-1;
+}
 .markdown-content table {
   @apply w-full border-collapse my-4 text-xs bg-muted/30 rounded-lg overflow-hidden;
 }

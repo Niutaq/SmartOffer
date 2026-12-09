@@ -9,10 +9,6 @@
         "headerParameters": {
           "parameters": [
             {
-              "name": "api-key",
-              "value": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VybmFtZSI6InNlYmN3eTc3NzdAZ21haWwuY29tIiwiaWF0IjoxNzY4OTA3OTY3LCJleHAiOjE3NzMxNDE1Njd9.9b3OFOmnP9nr84xIVS2M2ICrQzkrv2CmBQ_nKjtnsOc"
-            },
-            {
               "name": "Content-Type",
               "value": "application/json"
             }
@@ -22,7 +18,9 @@
         "contentType": "raw",
         "rawContentType": "application/json",
         "body": "={\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"Jesteś asystentem inżyniera. Wyciągnij z zapytania kategorię materiału jako pojedyncze słowo (np. tynki, sufity). Zwróć tylko JSON w formacie: {\\\"kategoria\\\": \\\"wyciągnięte_słowo\\\"}\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"Jesteś asystentem inżyniera. Wyciągnij z zapytania kategorię materiału jako pojedyncze słowo (np. tynki, sufity). Zwracaj słowa zawsze bez polskich znaków (np. plytki zamiast płytki). Zwróć tylko JSON w formacie: {\\\"kategoria\\\": \\\"wyciągnięte_słowo\\\"}\"\n    }\n  ],\n  \"response_format\": { \"type\": \"json_object\" }\n}",
-        "options": {}
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
       },
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.3,
@@ -36,7 +34,13 @@
     },
     {
       "parameters": {
-        "url": "=http://wegotit.team.ugotit.pl/products?categories=ilike.*{{ JSON.parse($json.choices[0].message.content).kategoria }}*&limit=15",
+        "method": "POST",
+        "url": "https://SET-SMARTOFFER-HTTPS-HOST/api/search/products",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: String(JSON.parse($json.choices[0].message.content).kategoria || ''), limit: 15 }) }}",
         "options": {}
       },
       "type": "n8n-nodes-base.httpRequest",
@@ -58,10 +62,6 @@
         "headerParameters": {
           "parameters": [
             {
-              "name": "api-key",
-              "value": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VybmFtZSI6InNlYmN3eTc3NzdAZ21haWwuY29tIiwiaWF0IjoxNzY4OTA3OTY3LCJleHAiOjE3NzMxNDE1Njd9.9b3OFOmnP9nr84xIVS2M2ICrQzkrv2CmBQ_nKjtnsOc"
-            },
-            {
               "name": "Content-Type",
               "value": "application/json"
             }
@@ -71,7 +71,9 @@
         "contentType": "raw",
         "rawContentType": "application/json",
         "body": "={\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"Jesteś profesjonalnym doradcą budowlanym WeGotIT. Klient szuka materiałów. Otrzymasz listę produktów w formacie JSON z naszej bazy. Twoim zadaniem jest sformatowanie ich do pięknej, czytelnej wiadomości w formacie Markdown. Wymień produkty (nazwa, kategoria), podaj ich cenę (cena_katalogowa) i krótko zachęć do zakupu.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"Oto zwrócone dane z bazy: {{ JSON.stringify($json) }}\" \n    }\n  ]\n}",
-        "options": {}
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
       },
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.3,
@@ -99,28 +101,6 @@
       ],
       "id": "dc2a7d76-9675-47c3-bade-fbcbc050d84b",
       "name": "AI Agent"
-    },
-    {
-      "parameters": {
-        "sessionIdType": "customKey",
-        "sessionKey": "=={{ $json.sessionId }}",
-        "tableName": "Pamieć_Bazy_Danych",
-        "contextWindowLength": 15
-      },
-      "type": "@n8n/n8n-nodes-langchain.memoryPostgresChat",
-      "typeVersion": 1.3,
-      "position": [
-        1520,
-        640
-      ],
-      "id": "883c1649-f5a2-45da-a015-914fd51325d8",
-      "name": "Postgres Chat Memory",
-      "credentials": {
-        "postgres": {
-          "id": "Afv0ZKAZHH55mHUt",
-          "name": "Postgres"
-        }
-      }
     },
     {
       "parameters": {
@@ -176,21 +156,14 @@
     },
     {
       "parameters": {
-        "toolDescription": "Użyj tego narzędzia, aby przeszukać bazę materiałów budowlanych. Wymaga podania parametru 'kategoria' (np. tynki, grunt, klej, plytki). Zawsze używaj słów kluczowych bez polskich znaków!",
-        "url": "=http://wegotit.team.ugotit.pl/products",
-        "sendQuery": true,
-        "queryParameters": {
-          "parameters": [
-            {
-              "name": "limit",
-              "value": "5"
-            },
-            {
-              "name": "categories",
-              "value": "=ilike.*{{ $fromAI('typ_materialu', 'Podaj TYLKO nazwę materiału bez polskich znaków, np. plytki, tynki, grunt', 'string') }}*"
-            }
-          ]
-        },
+        "toolDescription": "Wyszukaj produkty w katalogu SmartOffer. Podaj kr?tkie zapytanie tekstowe.",
+        "method": "POST",
+        "url": "https://SET-SMARTOFFER-HTTPS-HOST/api/search/products",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: $fromAI('query', 'Opis lub nazwa szukanego produktu', 'string'), limit: 5 }) }}",
         "options": {}
       },
       "type": "n8n-nodes-base.httpRequestTool",
@@ -263,7 +236,7 @@
         "workflowInputs": {
           "mappingMode": "defineBelow",
           "value": {
-            "query": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('query', `Ogólne hasło do wyszukania w bazie materiałów budowlanych, np. farba, styropian, wełna.`, 'string') }}"
+            "query": "={{ $fromAI('query', 'Opis lub nazwa szukanego produktu', 'string') }}"
           },
           "matchingColumns": [
             "query"
@@ -368,7 +341,7 @@
         "workflowInputs": {
           "mappingMode": "defineBelow",
           "value": {
-            "query": "={{ $fromAI('query', `Ogólne hasło do wyszukania w bazie materiałów budowlanych, np. farba, styropian, wełna.`, 'string') }}"
+            "query": "={{ $fromAI('query', 'Opis lub nazwa szukanego produktu', 'string') }}"
           },
           "matchingColumns": [
             "query"
@@ -528,11 +501,6 @@
             "index": 0
           }
         ]
-      ]
-    },
-    "Postgres Chat Memory": {
-      "ai_memory": [
-        []
       ]
     },
     "Simple Memory1": {
