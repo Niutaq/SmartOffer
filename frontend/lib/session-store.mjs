@@ -3,7 +3,7 @@ import pg from 'pg';
 
 const TOKEN_TTL_SECONDS = 8 * 60 * 60;
 const CONVERSATION_IDLE_MINUTES = 30;
-// Includes both Jev checks (5s each) and either the model (60s) plus
+// Includes both Decision checks (5s each) and either the model (60s) plus
 // search/refinement, or rechecking up to five SKUs via MCP (20s each).
 const ADVISOR_LEASE_SECONDS = 125;
 const CONNECT_TIMEOUT_MS = 1500;

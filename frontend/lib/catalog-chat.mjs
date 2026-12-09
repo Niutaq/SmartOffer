@@ -11,6 +11,7 @@ import {
 } from './conversation-needs.mjs';
 import { checkedCatalogTerms, polishTermVariants } from './catalog-terms.mjs';
 import { isPaintColorTerm, paintColors } from './paint-colors.mjs';
+import { displayUnit } from './units.mjs';
 
 const aliases = new Map(Object.entries({
   kleju: 'klej', klejem: 'klej', adhesive: 'klej', glue: 'klej',
@@ -55,7 +56,7 @@ const colorOnly = /^(?:(?:a|to|tylko|moze|jednak|kolor|odcien|jasny|jasna|ciemny
 const namedShade = /\b(?:w (?:kolorze|odcieniu)\s+|(?:kolor|odcien)\s*:\s*)([a-z0-9]+(?:-[a-z0-9]+)?)/;
 const assentOrPrior = /\b(?:tak|ok|okej|dobrze|pewnie|jasne|poprosze|prosze|dawaj|chce|biore|bieremy|zamawiam|tego|tej|tym|tą|tę|o ktorej|o ktorym|o tym|wspomnian\w*|mowil\w*|mowiles|powiedzial\w*|ta sama|ten sam|calosc|wszystk\w*)\b/;
 const shortPriorRef = /^(?:te|ta|to|ten)[.!? ]*$/;
-const stockAssertion = /\b(?:nie ma (?:u nas|w (?:naszym |tym )?(?:sklepie|katalogu|ofercie|danych)|oferty|ceny|cen)|nie (?:mamy|sprzedajemy|oferujemy)|(?:produkt|towar|farba) (?:jest|nie jest) dostepn\w*|(?:out of|in) stock|we (?:do not|don't) (?:carry|sell|have))\b/;
+const stockAssertion = /\b(?:nie ma (?:u nas|w (?:naszym |tym )?(?:sklepie|katalogu|ofercie|danych)|oferty|ceny|cen)|(?:w (?:naszym |tym )?(?:sklepie|katalogu|ofercie|danych) nie ma)|nie (?:mamy|sprzedajemy|oferujemy)|(?:produkt|towar|farba) (?:jest|nie jest) dostepn\w*|(?:out of|in) stock|we (?:do not|don't) (?:carry|sell|have))\b/;
 const leakedActionAnswer = /^(?:reply|search|refine|details|quote|unclear|restricted)[.!?]*$/i;
 const socialOnly = /^(?:(?:hej|ej|czesc|witaj|dzien dobry|hello|hi|hey|yo)\b[\s,.]*)+(?:ponownie|znowu|again)?[\s!:).]*$/;
 const confusedOnly = /^(?:\?+|h+m+|eee+|uu+m+|co\??|what\??|sorry|nie rozumiem)[.!\s?]*$/;
@@ -128,7 +129,8 @@ function advisorProductLabel(product, pl) {
     both: pl ? 'do wnętrz i na zewnątrz' : 'indoors and outdoors',
   }[product.application];
   const price = moneyToCents(product.price);
-  const unit = product.unit ? (pl ? ` za ${product.unit}` : ` per ${product.unit}`) : '';
+  const unitLabel = displayUnit(product.unit, pl ? 'pl' : 'en');
+  const unit = unitLabel ? (pl ? ` za ${unitLabel}` : ` per ${unitLabel}`) : '';
   return [
     productLabel(product) + (price === null ? '' : `${pl ? ' netto' : ' net'}${unit}`),
     application,
@@ -329,13 +331,13 @@ export async function buildCatalogReply(input, state, env, search = searchCatalo
     if (!quantity) {
       state.pendingQuote = { sku: matched.sku };
       return quoteReply(`Ile potrzebujesz? Jednostka z katalogu: ${matched.unit ?? 'nieznana'}.`,
-        `How many do you need? Catalog unit: ${matched.unit ?? 'unknown'}.`);
+        `How many do you need? Catalog unit: ${displayUnit(matched.unit, 'en') ?? 'unknown'}.`);
     }
     const [current] = await search({ terms: [], sku: matched.sku, application: null, maxPriceCents: null }, env);
     if (current?.unit && current.unit !== quantity.unit) {
       state.pendingQuote = { sku: matched.sku };
       return quoteReply(`Produkt jest sprzedawany w jednostce: ${current.unit}`,
-        `The product is sold in this unit: ${current.unit}`);
+        `The product is sold in this unit: ${displayUnit(current.unit, 'en')}`);
     }
     const quote = current?.sku === matched.sku ? makeQuote(current, quantity.quantity) : null;
     if (!quote) return quoteReply('Nie mogę potwierdzić danych do oferty.', 'I cannot verify the data for this quote.');
@@ -448,37 +450,6 @@ function recentUserBlob(state) {
     .join(' ');
 }
 
-function colorCoverageReply(products, stems, pl) {
-  const blob = normalize(products.map((product) => `${product.name} ${product.description ?? ''}`).join(' '));
-  const present = stems.filter((stem) => blob.includes(stem));
-  const missing = stems.filter((stem) => !present.includes(stem));
-  const label = (stem) => ({
-    bial: pl ? 'biały' : 'white', czarn: pl ? 'czarny' : 'black', szar: pl ? 'szary' : 'grey',
-    czerwon: pl ? 'czerwony' : 'red', zielon: pl ? 'zielony' : 'green', niebies: pl ? 'niebieski' : 'blue',
-    zolt: pl ? 'żółty' : 'yellow', braz: pl ? 'brązowy' : 'brown', bezow: pl ? 'beżowy' : 'beige',
-    kremow: pl ? 'kremowy' : 'cream', green: 'green', blue: 'blue', white: 'white', black: 'black',
-    grey: 'grey', gray: 'grey', red: 'red', yellow: 'yellow',
-  }[stem] ?? stem);
-  if (!stems.length) {
-    return pl
-      ? 'Na liście mam kilka pozycji katalogowych. Napisz, który kolor lub SKU mam sprawdzić.'
-      : 'I have several catalog rows on the list. Tell me which colour or SKU to check.';
-  }
-  if (!missing.length) {
-    return pl
-      ? `Tak — w ostatnich wynikach widać dopasowanie do: ${present.map(label).join(', ')}.`
-      : `Yes — the latest hits cover: ${present.map(label).join(', ')}.`;
-  }
-  if (!present.length) {
-    return pl
-      ? `W tych ${products.length} pozycjach nie widzę: ${missing.map(label).join(', ')}. Mogę poszukać osobno każdego koloru w katalogu.`
-      : `I do not see ${missing.map(label).join(', ')} in these ${products.length} rows. I can search the catalog for each colour.`;
-  }
-  return pl
-    ? `Z ostatnich wyników: jest ${present.map(label).join(', ')}, brakuje ${missing.map(label).join(', ')}. Mogę wyszukać brakujące kolory osobno.`
-    : `From the latest hits: have ${present.map(label).join(', ')}, missing ${missing.map(label).join(', ')}. I can search for the missing colours.`;
-}
-
 function lastAssistantText(state) {
   return [...(state.messages ?? [])].reverse()
     .find(({ role, content }) => role === 'assistant' && typeof content === 'string')?.content ?? '';
@@ -505,6 +476,45 @@ function catalogPaintColors(product) {
   return fromName.length ? fromName : paintColors(product.description ?? '');
 }
 
+function normalizeAdvisorTurn(turn) {
+  if (!turn || typeof turn !== 'object') return turn;
+  const colors = Array.isArray(turn.colors)
+    ? turn.colors.filter((color) => typeof color === 'string').map((color) => color.toLowerCase()).slice(0, 5)
+    : [];
+  const areaM2 = Number.isFinite(turn.areaM2) ? turn.areaM2 : 0;
+  return {
+    ...turn,
+    colors,
+    surface: ['wall', 'floor', 'unknown'].includes(turn.surface) ? turn.surface : 'unknown',
+    areaM2: areaM2 > 0 && areaM2 <= 5000 ? areaM2 : 0,
+    wantsEstimate: turn.wantsEstimate === true,
+  };
+}
+
+/** Attribute fan-out for multi-value filters (e.g. several colours) — not dialogue-specific. */
+async function searchByAttributeValues(criteria, baseTerms, values, search, env) {
+  if (!values.length) {
+    return search({ ...criteria, terms: baseTerms }, env);
+  }
+  const bySku = new Map();
+  for (const value of values.slice(0, 5)) {
+    const hits = await search({
+      ...criteria,
+      terms: [...new Set([...baseTerms, value])],
+    }, env);
+    const matched = hits.filter((product) => catalogPaintColors(product).includes(value));
+    for (const product of (matched.length ? matched : hits).slice(0, 2)) {
+      bySku.set(product.sku, product);
+    }
+  }
+  return [...bySku.values()].slice(0, 5);
+}
+
+function plannedColors(...groups) {
+  return [...new Set(groups.flatMap((group) => group ?? [])
+    .filter((color) => typeof color === 'string' && color.length >= 2 && color.length <= 40))].slice(0, 5);
+}
+
 export async function buildAdvisorReply(input, state, env, search = searchCatalog, model = planConversation) {
   if (protectedRequest.test(input.message)) return buildCatalogReply(input, state, env, search);
 
@@ -519,7 +529,7 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
     const ask = clarification('ask_goal', input.lang);
     let turn = null;
     try {
-      turn = await model(input, state);
+      turn = normalizeAdvisorTurn(await model(input, state));
     } catch {
       turn = null;
     }
@@ -531,8 +541,9 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
     if (output === previous.trim()) output = ask;
     return { intent: 'unclear', response: { output } };
   }
-  // Questions about the current list (e.g. colours) must not trigger a blind new search.
-  // "inne kolory" is a catalog refine, not a coverage question about the current hits.
+  // Missing colours on the current list → search. Present colours → fall through to the planner
+  // (no canned “coverage” lines that invent a dialogue style).
+  let forceColorSearch = false;
   if (products.length && listMetaQuestion.test(text) && !catalogRequest.test(text) &&
       !differentPaintColor.test(text) &&
       !quoteRequest.test(text) && !listCostQuestion.test(text) && !listTotalRequest.test(text)) {
@@ -540,11 +551,14 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
       ...colorStemsIn(text),
       ...colorStemsIn(recentUserBlob(state)),
     ])];
-    if (stems.length || /\bkolor\w*\b/.test(text)) {
-      return {
-        intent: 'detail',
-        response: { output: colorCoverageReply(products, stems, pl) },
-      };
+    const historyColors = plannedColors(
+      state.criteria?.wantedColors,
+      paintColors(recentUserBlob(state)),
+    );
+    if (stems.length || /\bkolor\w*\b/.test(text) || historyColors.length) {
+      const missing = historyColors.filter((color) =>
+        !products.some((product) => catalogPaintColors(product).includes(color)));
+      if (missing.length > 0) forceColorSearch = true;
     }
   }
   const facts = factsFrom(text);
@@ -589,11 +603,13 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
   const rejectedColors = negativeColorPhrase ? paintColors(negativeColorPhrase[1]) : [];
   const requestedColors = paintColors(original).filter((color) => !rejectedColors.includes(color));
   const paintContext = facts.category === 'paint' || (!facts.category && context?.category === 'paint');
+  const historyColors = plannedColors(context?.wantedColors, paintColors(recentUserBlob(state)));
   const wantsDifferentColor = paintContext && (differentPaintColor.test(text) || rejectedColors.length > 0);
   const shadeTerm = paintContext && !requestedColors.length && !wantsDifferentColor
     ? text.match(namedShade)?.[1]?.split('-').filter((term) => term.length >= 2 && term.length <= 40) ?? [] : [];
-  const colorFollowup = paintContext && (wantsDifferentColor ||
-    (!facts.category && (shadeTerm.length || (requestedColors.length && (colorOnly.test(text) || wantsProduct)))));
+  const colorFollowup = paintContext && (forceColorSearch || wantsDifferentColor ||
+    (!facts.category && (shadeTerm.length ||
+      ((requestedColors.length || historyColors.length) && (colorOnly.test(text) || wantsProduct || forceColorSearch)))));
   const phrase = text.match(asksPrice ? namedPrice : namedSearch)?.[1];
   const literalTerms = facts.category || colorFollowup || exactSku || !phrase || (position >= 0 && catalogReference.test(text))
     ? [] : checkedCatalogTerms(phrase);
@@ -607,7 +623,9 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
     !facts.category && !exactSku && !literalTerms.length;
   // Cost wording must not block a new material search (“pomaluję pokój… ile to będzie kosztować?”).
   const explicitSearch = !asksPrice && (
+    forceColorSearch ||
     (wantsProduct && facts.category) ||
+    (wantsProduct && paintContext && historyColors.length > 0) ||
     (facts.category && (facts.application || !needsApplication.has(facts.category))) ||
     (facts.category && facts.application) ||
     (exactSku && (wantsProduct || normalize(exactSku) === text)) ||
@@ -615,19 +633,22 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
     (facts.category === 'paint' && (wantsDifferentColor || shadeTerm.length ||
       (requestedColors.length && paintingGoal.test(text))))
   ) && (!quoteCommand || Boolean(facts.category) || literalTerms.length > 0 || Boolean(exactSku) ||
+    forceColorSearch ||
     (facts.category === 'paint' && (requestedColors.length || wantsDifferentColor || shadeTerm.length)));
   const directAction = asksPrice
     ? (exactSku || facts.category || pendingPrice || literalTerms.length || products.length ? (exactSku || facts.category || pendingPrice || literalTerms.length ? 'search' : 'details') : null)
-    : referringPrior && products.length ? 'details'
-      : referringPrior && (state.criteria || state.pending) ? 'search'
-        : explicitSearch ? 'search'
-          : !quoteCommand && followup ? (pendingSearch ? 'search' : 'refine')
-            : !quoteCommand && catalogReference.test(text) ? 'details' : null;
-  let turn = directAction ? emptyTurn(directAction) : await model(input, state);
+    : forceColorSearch ? 'search'
+      : referringPrior && products.length ? 'details'
+        : referringPrior && (state.criteria || state.pending) ? 'search'
+          : explicitSearch ? 'search'
+            : !quoteCommand && followup ? (pendingSearch ? 'search' : 'refine')
+              : !quoteCommand && catalogReference.test(text) ? 'details' : null;
+  let turn = normalizeAdvisorTurn(directAction ? emptyTurn(directAction) : await model(input, state));
   if (!turn) {
-    turn = inferFallbackTurn(input, state, facts);
+    turn = normalizeAdvisorTurn(inferFallbackTurn(input, state, facts));
     if (!turn) throw new Error('conversation_model_unavailable');
   }
+  if (forceColorSearch) turn = { ...turn, action: 'search', category: turn.category === 'unknown' ? 'paint' : turn.category };
   // Model often replies with invented picks; prefer catalog when the need is already clear.
   if (turn.action === 'reply' && (
     (facts.category && (facts.application || !needsApplication.has(facts.category))) ||
@@ -733,7 +754,7 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
   const sameCategory = (state.criteria?.category ?? null) === (category ?? null);
   const lastCategory = !exactSku && !freshGeneric && sameCategory &&
     ((category && (explicitSearch || asksPrice)) || action === 'refine') ? state.criteria : null;
-  const indoorWallPaint = category === 'paint' && wallPaint.test(text) ? 'indoor' : null;
+  const indoorWallPaint = category === 'paint' && (wallPaint.test(text) || turn.surface === 'wall') ? 'indoor' : null;
   const application = facts.application ?? indoorWallPaint ?? saved?.application ?? lastCategory?.application ??
     (turn.application === 'unknown' ? null : turn.application);
   const invalidBudget = facts.unknownBudget ||
@@ -752,33 +773,40 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
   const modelTerms = !category ? checkedCatalogTerms(turn.keywords) : [];
   const baseTerms = freshGeneric ? literalTerms :
     savedTerms?.length ? savedTerms : lastCategory?.terms ?? categoryTerms[category] ?? modelTerms;
-  const askedColors = colorStemsIn(text);
   const preferSurface = {
-    wallSurface: facts.wallSurface || Boolean(saved?.wallSurface) || Boolean(lastCategory?.wallSurface),
-    floorOrIndustrial: facts.floorOrIndustrial || Boolean(saved?.floorOrIndustrial)
-      || Boolean(lastCategory?.floorOrIndustrial),
+    wallSurface: turn.surface === 'wall' || facts.wallSurface || Boolean(saved?.wallSurface)
+      || Boolean(lastCategory?.wallSurface),
+    floorOrIndustrial: turn.surface === 'floor' || facts.floorOrIndustrial
+      || Boolean(saved?.floorOrIndustrial) || Boolean(lastCategory?.floorOrIndustrial),
   };
   const preferTerms = catalogPreferTerms(category, preferSurface);
   const inheritedColors = category === 'paint' ? (context?.category === 'paint'
-    ? context.terms?.filter(isPaintColorTerm) ?? rememberedColors : rememberedColors) : [];
-  const changeColor = category === 'paint' && (requestedColors.length > 0 || wantsDifferentColor || shadeTerm.length > 0);
-  // Several colours must not AND in FTS; keep a single colour / shade as a catalog term.
-  const multiColorRequest = requestedColors.length > 1;
-  const colorTerms = category === 'paint'
-    ? (changeColor
-      ? (multiColorRequest ? [] : [...requestedColors, ...shadeTerm])
-      : rememberedColors)
+    ? plannedColors(context.wantedColors, context.terms?.filter(isPaintColorTerm), rememberedColors)
+    : rememberedColors) : [];
+  const changeColor = category === 'paint' && (requestedColors.length > 0 || turn.colors.length > 0 ||
+    wantsDifferentColor || shadeTerm.length > 0 || forceColorSearch);
+  const wantedColors = category === 'paint'
+    ? plannedColors(
+      changeColor ? [...requestedColors, ...turn.colors.filter(isPaintColorTerm), ...shadeTerm] : [],
+      changeColor && !requestedColors.length && !turn.colors.length && !shadeTerm.length ? historyColors : [],
+      !changeColor ? inheritedColors : [],
+    )
     : [];
+  const materialTerms = [...new Set([
+    ...(changeColor
+      ? baseTerms.filter((term) => !isPaintColorTerm(term) && !context?.shadeTerms?.includes(term))
+      : baseTerms.filter((term) => !isPaintColorTerm(term))),
+  ])];
   const terms = [...new Set([
-    ...(changeColor ? baseTerms.filter((term) => !isPaintColorTerm(term) && !context?.shadeTerms?.includes(term)) : baseTerms),
-    ...colorTerms,
+    ...materialTerms,
+    ...(wantedColors.length === 1 ? wantedColors : []),
     ...preferTerms,
   ])];
   let excludedColors = [];
   if (category === 'paint') {
     if (!changeColor) excludedColors = saved?.excludedColors ?? lastCategory?.excludedColors ?? [];
     else if (rejectedColors.length) excludedColors = rejectedColors;
-    else if (wantsDifferentColor && !requestedColors.length) {
+    else if (wantsDifferentColor && !requestedColors.length && !turn.colors.length) {
       const displayedColors = context?.category === 'paint' ? products.flatMap(catalogPaintColors) : [];
       excludedColors = [...new Set([...inheritedColors, ...(context?.excludedColors ?? []), ...displayedColors])];
     }
@@ -844,45 +872,60 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
     wallSurface: surfaceFacts.wallSurface,
     floorOrIndustrial: surfaceFacts.floorOrIndustrial,
   };
-  let results = await search(criteria, env);
+  let results;
+  if (exactSku) {
+    results = await search(criteria, env);
+  } else if (wantedColors.length > 1) {
+    results = await searchByAttributeValues(
+      criteria,
+      [...new Set([...(materialTerms.length ? materialTerms : ['farba']), ...preferTerms])],
+      wantedColors,
+      search,
+      env,
+    );
+  } else {
+    results = await search(criteria, env);
+  }
   if (!results.length && !exactSku && !category && pl) {
-    const variants = polishTermVariants(terms);
-    if (variants.some((term, index) => term !== terms[index])) {
+    const variants = polishTermVariants(materialTerms.length ? materialTerms : terms);
+    if (variants.some((term, index) => term !== (materialTerms[index] ?? terms[index]))) {
       results = await search({ ...criteria, terms: variants }, env);
     }
   }
-  const requiredColors = category === 'paint' ? terms.filter(isPaintColorTerm) : [];
-  if (!results.length && !exactSku && requiredColors.length) {
-    const colorlessTerms = terms.filter((term) => !isPaintColorTerm(term));
-    if (colorlessTerms.length) results = await search({ ...criteria, terms: colorlessTerms }, env);
-  }
-  if (requiredColors.length || excludedColors.length) {
+  const knownWanted = wantedColors.filter(isPaintColorTerm);
+  if ((knownWanted.length === 1 && wantedColors.length === 1) || excludedColors.length) {
     results = results.filter((product) => {
       const colors = catalogPaintColors(product);
-      return requiredColors.every((color) => colors.includes(color)) &&
+      return (!knownWanted.length || knownWanted.every((color) => colors.includes(color))) &&
         (!excludedColors.length || (colors.length > 0 && !colors.some((color) => excludedColors.includes(color))));
     });
+  } else if (knownWanted.length > 1) {
+    const matched = results.filter((product) =>
+      catalogPaintColors(product).some((color) => knownWanted.includes(color)));
+    if (matched.length) results = matched;
   }
   const shadeTerms = changeColor ? shadeTerm : saved?.shadeTerms ?? lastCategory?.shadeTerms ?? [];
   Object.assign(state, {
     criteria: {
       ...criteria,
+      ...(wantedColors.length ? { wantedColors } : {}),
       ...(excludedColors.length ? { excludedColors } : {}),
       ...(shadeTerms.length ? { shadeTerms } : {}),
     },
     products: results, selectedSku: null, pending: null, pendingQuote: null,
   });
-  const noMatch = category === 'paint' && (requiredColors.length || wantsDifferentColor || excludedColors.length || shadeTerms.length)
+  const noMatch = category === 'paint' && (wantedColors.length || wantsDifferentColor || excludedColors.length || shadeTerms.length)
     ? (pl ? 'Nie znalazłem w katalogu farby w pasującym kolorze.' : 'I could not find paint in a matching color in the catalog.')
     : (pl ? 'Brak produktów spełniających te warunki w katalogu.' : 'No catalog products meet these conditions.');
   const catalog = results.length
     ? results.map((product) => '- ' + advisorProductLabel(product, pl)).join('\n')
     : noMatch;
-  // “Ile to będzie kosztować?” with room area → indicative litres/packs quote, not a bare list.
-  if (costIntent && results.length && category === 'paint') {
-    const floorM2 = roomFloorM2(text);
+  // Cost / m² estimate from the planner or explicit cost wording — still computed by the backend.
+  const estimateRequested = turn.wantsEstimate || costIntent;
+  if (estimateRequested && results.length && category === 'paint') {
+    const floorM2 = turn.areaM2 || roomFloorM2(text);
     if (floorM2) {
-      const colorSlots = Math.max(1, Math.min(3, requestedColors.length || askedColors.length || 1));
+      const colorSlots = Math.max(1, Math.min(3, wantedColors.length || 1));
       const estimated = estimatePaintJob(results, floorM2, colorSlots, pl);
       if (estimated) {
         state.selectedSku = estimated.quote.items[0]?.sku ?? null;
@@ -915,7 +958,7 @@ export async function handleCatalogChat(request, env = process.env) {
   let lang = 'pl';
   try {
     session = await currentSession(request, config.local, env);
-    if (!session) return json({ error: 'Zaloguj się.' }, 401);
+    if (!session) return json({ error: 'Please sign in.' }, 401);
     if (new URL(request.url).search) return json({ error: 'Niedozwolone parametry żądania.' }, 400);
     if (request.method === 'GET') {
       const state = await readConversation(session, env);
@@ -932,7 +975,7 @@ export async function handleCatalogChat(request, env = process.env) {
     lang = input.lang;
     if (!await consumeLimit(`chat:account:${session.username}`, 20, 60, env)) return rateLimited();
     if (!await consumeLimit(`chat:daily:${session.username}`, 200, 86400, env)) {
-      return rateLimited('Dzienny limit zapytań został wykorzystany.', 3600);
+      return rateLimited('Daily request limit reached.', 3600);
     }
     if (!await consumeLimit('chat:all', 120, 60, env)) return rateLimited();
     claim = await claimConversation(session, env);
@@ -953,10 +996,10 @@ export async function handleCatalogChat(request, env = process.env) {
     claim = null;
     return json(result.response);
   } catch (error) {
-    if (error?.message === 'jev_unavailable') {
+    if (error?.message === 'decision_gate_unavailable') {
       return json({ error: lang === 'en'
-        ? 'The Jev gateway is unavailable. This message was not saved.'
-        : 'Bramka Jev jest niedostępna. Wiadomość nie została zapisana.' }, 503);
+        ? 'The Decision gateway is unavailable. This message was not saved.'
+        : 'Bramka Decision jest niedostępna. Wiadomość nie została zapisana.' }, 503);
     }
     console.error('[catalog-chat]', error?.message || error, error?.stack);
     if (error instanceof ConversationModelOffline) {

@@ -18,7 +18,7 @@ export function TesterGate({ children }: { children: ReactNode }) {
       .then(setUser)
       .catch(() => {
         if (controller.signal.aborted) return;
-        setError('Logowanie jest chwilowo niedostępne.');
+        setError('Sign-in is temporarily unavailable.');
         setUser(null);
       });
     return () => controller.abort();
@@ -42,7 +42,7 @@ export function TesterGate({ children }: { children: ReactNode }) {
       form.reset();
       setUser(result.user);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Logowanie nie powiodło się.');
+      setError(reason instanceof Error ? reason.message : 'Sign-in failed.');
     } finally {
       setBusy(false);
     }
@@ -56,14 +56,14 @@ export function TesterGate({ children }: { children: ReactNode }) {
       if (!response.ok) throw new Error();
       setUser(null);
     } catch {
-      setError('Nie udało się potwierdzić wylogowania. Spróbuj ponownie.');
+      setError('Could not confirm sign-out. Please try again.');
     } finally {
       setBusy(false);
     }
   };
 
   if (user === undefined) {
-    return <p className="grid min-h-dvh place-items-center p-6 text-sm text-muted-foreground">Sprawdzam sesję…</p>;
+    return <p className="grid min-h-dvh place-items-center p-6 text-sm text-muted-foreground">Checking session…</p>;
   }
   if (user) {
     return (
@@ -99,7 +99,7 @@ export function TesterGate({ children }: { children: ReactNode }) {
           />
         </label>
         <label className="grid gap-1.5 text-sm">
-          Hasło
+          Password
           <input
             name="password"
             type="password"
@@ -114,7 +114,7 @@ export function TesterGate({ children }: { children: ReactNode }) {
           className="rounded-lg bg-primary px-3 py-2.5 text-sm font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
           disabled={busy}
         >
-          Zaloguj się
+          Sign in
         </button>
       </form>
     </main>

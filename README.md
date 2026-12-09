@@ -11,17 +11,17 @@ Built for the **UGotIT** competition. The local Compose stack below is the suppo
 | Layer | Stack | Role |
 |---|---|---|
 | UI | Next.js | Chat + quote preview, tester sessions |
-| BFF | Route Handlers | Authentication, rate limits, Jev decisions, MCP client, VAT/totals |
+| BFF | Route Handlers | Authentication, rate limits, Decision gate, MCP client, VAT/totals |
 | Catalog tools | Private MCP server (Streamable HTTP) | Typed searches and SKU lookup; holds the short-lived search JWT signing credential |
 | Catalog | PostgreSQL + PostgREST | ~97,750 Bechcicki PIM rows via `search_catalog` |
 | Conversation plan | **Qwen3 4B Instruct** + **llama.cpp** | JSON actions only (`search` / `quote` / `reply`…) — **no DB credentials** |
-| Chat gateway | **Jev** (TypeSafe) | Checks incoming messages before chat/tools and the proposed public answer before returning or saving it |
+| Chat gateway | **Gemini Decision 1** | Checks incoming messages before chat/tools and the proposed public answer before returning or saving it |
 
 **Rule:** the model does not invent SKUs or prices. The backend searches the catalog and computes the offer. Matching rules are general (e.g. room/wall paint excludes concrete-floor hits), not one-off chat patches.
 
 ## Quick start
 
-**Needs:** Docker, Python 3, Node 20+, and a TypeSafe API key for chat. Set `TYPESAFE_API_KEY` in your shell or a gitignored `.env` next to `docker-compose.local.yml`. After changing it on an existing stack, run `docker compose -f docker-compose.local.yml -f docker-compose.conversation.yml up -d frontend`.
+**Needs:** Docker, Python 3, Node 20+, and a Gemini API key for chat. Set `GEMINI_API_KEY` from [Google AI Studio](https://aistudio.google.com/) in your shell or a gitignored `.env` next to `docker-compose.local.yml`. After changing it on an existing stack, run `docker compose -f docker-compose.local.yml -f docker-compose.conversation.yml up -d frontend`.
 
 ```bash
 npm run start:local
@@ -73,8 +73,34 @@ Local `http://` is intentional. Terminate TLS on AWS (ALB / CloudFront), not ins
 
 - **Qwen3 4B Instruct** ([HF](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507)) + [llama.cpp server](https://github.com/ggml-org/llama.cpp) — conversation planning with structured JSON.
 - **Full-text search** (`tsvector` / GIN) on normalized PIM names/descriptions, with optional `exclude_terms` (e.g. `beton` when painting a room).
-- **Jev** — mandatory for both `advisor` and `catalog` chat. After authentication and local checks, the BFF sends the current message (not the conversation history) to TypeSafe. If permitted, the BFF processes the turn, then checks the public answer, including any quote, before releasing it. A denial returns a refusal and leaves the conversation unchanged. A missing key, timeout or invalid vendor response returns HTTP 503; there is no fallback around the gate. Existing history and login do not require a Jev call. `SMARTOFFER_JEV_MODEL` selects the model (`jev-latest` by default). The standalone shadow evaluation script does not change live policy.
-- **MCP** — `http://catalog-mcp:3002/mcp` is for service-to-service traffic only, with strict tool schemas and a bearer credential. Neither MCP nor PostgREST publishes a port. Non-demo deployments must supply their own `SMARTOFFER_MCP_TOKEN` (at least 32 characters). The model receives neither this token nor database credentials.
+- **Gemini Decision 1** — mandatory chat gateway (pre + post). See the fold-out below.
+- **MCP** — private catalog tools for the BFF only. See the fold-out below.
+
+<details>
+<summary>How a chat turn works (Decision + MCP)</summary>
+
+```text
+Browser  →  Next BFF (/api/chat)
+              │
+              ├─ 1. Session + rate limits
+              ├─ 2. Gemini Decision 1 (pre) — Noul checks on the current message
+              │       protected_data · boundary_bypass · shop_conduct
+              ├─ 3. Planner (Qwen) — JSON action: reply | search | refine | details | quote
+              ├─ 4. If search/quote → private MCP (catalog-mcp)
+              │       search_catalog / get_product / match_products
+              │       MCP signs a short-lived PostgREST JWT; model never sees DB creds
+              ├─ 5. BFF builds the public answer (rows, VAT, totals)
+              └─ 6. Gemini Decision 1 (post) — same Noul family on the outgoing payload
+                    allow → save + return · deny/outage → refuse / HTTP 503, no write
+```
+
+**Gemini Decision 1** (`GEMINI_API_KEY`, model `gemini-decision-1`): Decisions API only — not dialogue generation. It receives the current message (pre) or the proposed public answer including any quote (post), never the full history as a substitute for policy. Denial leaves the conversation unchanged. Missing key, timeout or invalid vendor response → HTTP 503; there is no bypass. Login and history reads do not call Decision. Optional shadow scripts never change live policy.
+
+**MCP** (`http://catalog-mcp:3002/mcp` on the Docker network): Streamable HTTP, bearer `SMARTOFFER_MCP_TOKEN` (≥32 chars outside the demo). Typed tools only; no published host port for MCP or PostgREST. The BFF is the only client. The conversation model never receives the MCP token or database credentials.
+
+More detail: [`docs/SMARTOFFER_SECURITY_ARCHITECTURE.md`](docs/SMARTOFFER_SECURITY_ARCHITECTURE.md).
+
+</details>
 
 ## Competition legacy (archive)
 

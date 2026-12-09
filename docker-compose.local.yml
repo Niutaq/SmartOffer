@@ -75,8 +75,8 @@ services:
       SMARTOFFER_ALLOW_LOCAL_HTTP: "1"
       SMARTOFFER_MCP_TOKEN: ${SMARTOFFER_MCP_TOKEN:-local-demo-only-mcp-service-token-2026}
       SMARTOFFER_SESSION_DATABASE_URL: postgresql://smartoffer_sessions:local-demo-only-session-store-password@postgres:5432/smartoffer_local
-      SMARTOFFER_JEV_MODEL: ${SMARTOFFER_JEV_MODEL:-jev-latest}
-      TYPESAFE_API_KEY: ${TYPESAFE_API_KEY:-}
+      SMARTOFFER_DECISION_MODEL: ${SMARTOFFER_DECISION_MODEL:-gemini-decision-1}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
     depends_on:
       catalog-mcp:
         condition: service_healthy

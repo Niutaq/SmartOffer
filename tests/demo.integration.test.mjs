@@ -159,7 +159,7 @@ test('Jev gates both sides of an MCP quote; denials and outages never replace sa
     quote: first.quote,
   });
 
-  const outage = { error: 'Bramka Jev jest niedostępna. Wiadomość nie została zapisana.' };
+  const outage = { error: 'Bramka Decision jest niedostępna. Wiadomość nie została zapisana.' };
   for (const [stage, message, status, expected] of [
     ['pre deny', 'JevFixturePreDeny oferta JV-701 na 4 worki', 200, refusal],
     ['pre outage', 'JevFixturePreOutage oferta JV-701 na 4 worki', 503, outage],

@@ -157,8 +157,8 @@ SELECT count(*) FROM public.products;`, ['-At']);
   console.log(`Loaded ${count} PIM products into local Postgres.`);
   console.log('SmartOffer: http://127.0.0.1:3100');
   const key = spawnSync('docker', [...COMPOSE_ALL, 'exec', '-T', 'frontend', 'node', '-e',
-    'process.exit(process.env.TYPESAFE_API_KEY ? 0 : 1)'], { cwd: root, stdio: 'ignore' });
-  if (key.status !== 0) console.warn('Chat requires TYPESAFE_API_KEY. Set it in .env or your shell and recreate frontend; no PIM reload is needed.');
+    'process.exit(process.env.GEMINI_API_KEY ? 0 : 1)'], { cwd: root, stdio: 'ignore' });
+  if (key.status !== 0) console.warn('Chat requires GEMINI_API_KEY. Set it in .env or your shell and recreate frontend; no PIM reload is needed.');
 }
 
 main().catch((error) => {

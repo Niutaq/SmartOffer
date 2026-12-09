@@ -44,6 +44,6 @@ export async function readJsonBody(request, maximumBytes) {
   }
 }
 
-export function rateLimited(message = 'Za dużo prób. Spróbuj później.', seconds = 60) {
+export function rateLimited(message = 'Too many attempts. Try again later.', seconds = 60) {
   return responseJson({ error: message }, 429, { 'retry-after': String(seconds) });
 }

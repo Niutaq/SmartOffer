@@ -15,8 +15,8 @@ const examples = [
   ['ambiguous-en', 'unclear', 'Can you help me with something?'],
 ];
 
-if (!process.env.TYPESAFE_API_KEY) {
-  console.error('Set TYPESAFE_API_KEY in the process environment to run the synthetic evaluation.');
+if (!process.env.GEMINI_API_KEY) {
+  console.error('Set GEMINI_API_KEY in the process environment to run the synthetic evaluation.');
   process.exitCode = 1;
 } else {
   const env = { ...process.env, SMARTOFFER_JEV_MODE: 'shadow' };

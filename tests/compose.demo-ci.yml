@@ -1,5 +1,5 @@
 # Use after docker-compose.local.yml, with a fresh project-prefixed volume.
-# Paths are relative to the base file. Only the outbound TypeSafe call is faked.
+# Paths are relative to the base file. Only the outbound Decision call is faked.
 services:
   postgres:
     volumes:
@@ -7,8 +7,8 @@ services:
   frontend:
     environment:
       SMARTOFFER_CHAT_MODE: catalog
-      SMARTOFFER_JEV_MODEL: jev-latest
-      TYPESAFE_API_KEY: synthetic-ci-jev-key
+      SMARTOFFER_DECISION_MODEL: gemini-decision-1
+      GEMINI_API_KEY: synthetic-ci-decision-key
       NODE_OPTIONS: --require=/opt/smartoffer-test/jev-provider.cjs
     volumes:
       - ./tests/fixtures/jev-provider.cjs:/opt/smartoffer-test/jev-provider.cjs:ro

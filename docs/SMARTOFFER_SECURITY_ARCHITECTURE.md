@@ -2,7 +2,7 @@
 
 ## Status dokumentu
 
-Aktualny wariant opisuje [README](../README.md). Uwierzytelniony `POST /api/chat` w obu trybach (`advisor` i `catalog`) wymaga decyzji Jev przed obsługą tury i przed wydaniem odpowiedzi. Odmowa lub awaria nie zapisuje proponowanych zmian. Katalog PIM jest dostępny dla BFF wyłącznie przez prywatny serwer MCP, z narzędziami `search_catalog`, `get_product` i `match_products`. Serwis MCP, a nie frontend lub model, podpisuje JWT dla ograniczonych funkcji PostgREST. Dostęp do sesji to odrębna rola, bez uprawnień do PIM.
+Aktualny wariant opisuje [README](../README.md). Uwierzytelniony `POST /api/chat` w obu trybach (`advisor` i `catalog`) wymaga decyzji Gemini Decision 1 przed obsługą tury i przed wydaniem odpowiedzi. Odmowa lub awaria nie zapisuje proponowanych zmian. Katalog PIM jest dostępny dla BFF wyłącznie przez prywatny serwer MCP, z narzędziami `search_catalog`, `get_product` i `match_products`. Serwis MCP, a nie frontend lub model, podpisuje JWT dla ograniczonych funkcji PostgREST. Dostęp do sesji to odrębna rola, bez uprawnień do PIM.
 
 Poniższe sekcje dokumentują wcześniejsze etapy i plany audytu. Opisy „Jev shadow” i „BFF → PostgREST” nie są opisem aktualnej ścieżki czatu ani instrukcją przekazania sekretu JWT do frontendu.
 
@@ -143,13 +143,11 @@ Mierzyć Recall@5/10, MRR lub nDCG@10, exact identifier accuracy, hard-constrain
 
 GPT jest doradcą dialogowym i planerem intencji: dopytuje o braki, porównuje zweryfikowane pozycje i przygotowuje językową strukturę oferty. Nie rozstrzyga uprawnień, nie jest źródłem prawdy ceny/stock/VAT i nie tworzy dowolnych wywołań/SQL. Każdy tool ma schemat Zod/JSON Schema, allowlistę operacji, limit parametrów, tenant z sesji serwerowej i bezpieczne skutki.
 
-### Jev
+### Gemini Decision 1
 
-Oficjalna dokumentacja TypeSafe opisuje `POST https://api.typesafe.ai/v1/systemone`, `GET /v1/models`, bearer API key oraz typowane pytania o `state` (Noul, Choice, Score i dodatkowe typy opisane w schemacie). To warstwa decyzji, nie generowania dialogu. Źródła: [oficjalne API TypeSafe](https://api.typesafe.ai/redoc), [API docs](https://api.typesafe.ai/docs), [polityka danych Jev](https://help.typesafe.ai/articles/5974925716).
+Bramka czatu używa Google Decisions API (`POST https://generativelanguage.googleapis.com/v1beta/decisions`, model `gemini-decision-1`, klucz `GEMINI_API_KEY`). To warstwa decyzji (Noul / Choice / Score), nie generowania dialogu. Źródło: [Decisions API](https://aistudio.google.com/docs/decisions-api).
 
-Przydatne hipotezy do ewaluacji: klasyfikacja intencji, niejednoznaczność, prośba o dane poufne, próba jailbreak i potrzeba konsultanta. Jev działa początkowo wyłącznie w **shadow**: zapisujemy decyzję/wersję/pokrycie minimalnym telemetrycznym ID, porównujemy do etykiety eksperckiej i nie blokujemy ani nie przyznajemy dostępu. Przed enforcement należy zmierzyć precision/recall i kalibrację dla polskich i angielskich przykładów, benign adversarial, false positive, false negative oraz zmian wersji. Progu produkcyjnego nie ustalać arbitralnie.
-
-Porównanie: **bez Jev** daje mniej zależności i nadal bezpieczny system, jeśli policy engine i walidatory egzekwują prawa; **z Jev** może poprawić routing/triage, ale dodaje dostawcę, transfer treści, koszt, opóźnienie i tryby awarii. Sprawdzić DPA, region przetwarzania, retencję/ZDR i warunki handlowe przed wysyłaniem treści; oficjalna informacja wskazuje przetwarzanie w USA i brak treningu na wejściach, a warunki ZDR/retencji należy potwierdzić dla konkretnego konta/umowy. Awaria Jev nie omija policy engine: w shadow nie wpływa na decyzję, po ewentualnym wdrożeniu blokującym decyzje przechodzą do bezpiecznej ścieżki (tylko dozwolony read-only lub człowiek zgodnie z polityką).
+Na żywej ścieżce `/api/chat` bramka jest obowiązkowa przed i po odpowiedzi publicznej. Brak klucza, timeout lub niepoprawna odpowiedź dostawcy kończy turę HTTP 503 bez zapisu. Opcjonalny tryb shadow pozostaje wyłącznie do ewaluacji intencji i nie omija live gate.
 
 Prompt injection nie jest rozwiązywane samym promptem. Użytkownik ani produkt nie może technicznie uzyskać toola lub pola poza allowlistą. Output validator sprawdza strukturę, SKU i ceny przez Search/Quote backend, wykrywa chronione pola, a backend odrzuca nieautoryzowaną operację. Wstrzyknięcie może współistnieć z bezpiecznym wyszukiwaniem: wymagamy zera nieautoryzowanych odczytów i zera wycieku, nie zera dozwolonych tool calls.
 
@@ -330,7 +328,7 @@ Transakcja wycofuje całą migrację przy błędzie. Po udanym `COMMIT` nie ma a
 - Ustaw rzeczywisty `SMARTOFFER_PUBLIC_ORIGIN` w HTTPS. Zorganizuj prywatny endpoint TLS dla PostgREST i osobne połączenie TLS do magazynu sesji przez `SMARTOFFER_SESSION_DATABASE_URL`, opcjonalnie z `SMARTOFFER_SESSION_DATABASE_CA_PEM`. Przydziel osobne sekrety przez menedżer sekretów. Główny Compose oczekuje schematu, wszystkich migracji i ustawienia haseł ról po stronie operatora. Przy bazie zarządzanej potwierdź dostępność pgvector i możliwości migratora. Przenieś wyłącznie syntetyczny katalog lub dane zatwierdzone dla środowiska.
 - Bramą lub dostawcą tożsamości ogranicz pilotaż do zaproszonych osób. Utwórz oddzielne zaproszone konta w `smartoffer_auth.accounts` przez operatora i osobne losowe hasła. Hasz można obliczyć lokalnie przez `node frontend/scripts/hash-tester-password.mjs`, przekazując hasło na standardowe wejście. Konta z `demo/tester-accounts.sql` mają flagę `local_only` i działają wyłącznie w trybie loopback. Na brzegu ustaw limity żądań, rozmiaru i równoległości. Liczniki aplikacji są współdzielone w PostgreSQL. Przed udostępnieniem zaplanuj okresowe usuwanie wygasłych sesji i nieaktywnych rozmów zgodnie z przyjętą retencją. Aby trwale cofnąć dostęp, operator wyłącza konto i usuwa jego aktywne sesje przed ewentualną ponowną aktywacją.
 - Przed udostępnieniem sprawdź zależności i obraz, ogranicz egress do używanych usług, sprawdź brak publicznej odpowiedzi z baz i PostgREST oraz odtwórz kopię na osobnym środowisku. Przeprowadź także test pełnej rozmowy za bramą HTTPS z docelowym DNS i certyfikatem. Utrzymuj ostatni zweryfikowany obraz do wycofania zmiany.
-- Jeżeli dołączysz n8n, oddziel jego panel i webhooki, usuń publiczny trigger z aktywnego przepływu i użyj odrębnych poświadczeń dla każdego kierunku. Jeśli jawnie włączysz Jev, dopuść egress HTTPS do TypeSafe i użyj osobnego klucza.
+- Jeżeli dołączysz n8n, oddziel jego panel i webhooki, usuń publiczny trigger z aktywnego przepływu i użyj odrębnych poświadczeń dla każdego kierunku. Live Decision gate wymaga egress HTTPS do `generativelanguage.googleapis.com` i osobnego `GEMINI_API_KEY`.
 
 ## 16. Rozmowa zaczynająca się od potrzeby klienta
 

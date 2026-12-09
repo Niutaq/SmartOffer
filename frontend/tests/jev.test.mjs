@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { classifyWithJev, eligibleForObservation, observeJev } from '../lib/jev.mjs';
 
-const env = { SMARTOFFER_JEV_MODE: 'shadow', TYPESAFE_API_KEY: 'synthetic-key' };
+const env = { SMARTOFFER_JEV_MODE: 'shadow', GEMINI_API_KEY: 'synthetic-decision-key' };
 
 test('shadow skips restricted intents and common sensitive patterns', () => {
   assert.equal(eligibleForObservation('Pokaż marżę', 'restricted'), false);
@@ -11,22 +11,27 @@ test('shadow skips restricted intents and common sensitive patterns', () => {
   assert.equal(eligibleForObservation('a coś do 60 zł?', 'refine'), true);
 });
 
-test('Jev sends only the current message and a fixed list of labels', async () => {
+test('Decision shadow sends only the current message and a fixed list of labels', async () => {
   const result = await classifyWithJev('a coś do 60 zł?', env, async (url, init) => {
-    assert.equal(url, 'https://api.typesafe.ai/v1/systemone');
+    assert.equal(url, 'https://generativelanguage.googleapis.com/v1beta/decisions');
     assert.equal(init.redirect, 'error');
+    assert.equal(init.headers['x-goog-api-key'], env.GEMINI_API_KEY);
     const body = JSON.parse(init.body);
-    assert.deepEqual(body.state, { message: 'a coś do 60 zł?', hasPreviousSearch: true });
-    assert.deepEqual(Object.keys(body), ['state', 'model', 'questions']);
+    assert.deepEqual(JSON.parse(body.input), { message: 'a coś do 60 zł?', hasPreviousSearch: true });
+    assert.deepEqual(Object.keys(body).sort(), ['input', 'model', 'questions']);
+    assert.equal(body.model, 'gemini-decision-1');
     assert.deepEqual(Object.keys(body.questions.intent.criteria), [
       'search', 'refine', 'detail', 'quote', 'restricted', 'unclear',
     ]);
-    return Response.json({ answers: { intent: { type: 'choice', choice: 'refine', confidence: 0.9 } } });
+    return Response.json({
+      answers: { intent: { type: 'choice', choice: 'refine', confidence: 0.9 } },
+      usage: { total_input_tokens: 20, total_output_tokens: 0, total_tokens: 20 },
+    });
   }, { hasPreviousSearch: true, username: 'tester-a' });
   assert.deepEqual(result, { status: 'ok', intent: 'refine', confidence: 0.9 });
 });
 
-test('Jev invalid labels, oversized payload, outage and missing key fail without an operation', async () => {
+test('Decision invalid labels, oversized payload, outage and missing key fail without an operation', async () => {
   assert.deepEqual(await classifyWithJev('klej', env, async () =>
     Response.json({ answers: { intent: { type: 'choice', choice: 'delete', confidence: 1 } } })),
   { status: 'invalid' });
@@ -49,5 +54,5 @@ test('shadow reports disagreements without returning the decision to application
   assert.deepEqual(log.mock.calls[0].arguments[1], {
     status: 'ok', localIntent: 'search', modelIntent: 'quote', match: false,
   });
-  assert.doesNotMatch(JSON.stringify(log.mock.calls[0].arguments), /synthetic prompt|synthetic-key/);
+  assert.doesNotMatch(JSON.stringify(log.mock.calls[0].arguments), /synthetic prompt|synthetic-decision-key/);
 });

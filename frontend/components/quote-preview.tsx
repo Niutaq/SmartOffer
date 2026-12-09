@@ -2,6 +2,8 @@
 
 import { Download, Copy, FileText, Printer, PanelRightClose } from 'lucide-react';
 import type { QuoteData } from './chat-panel';
+import { displayUnit } from '../lib/units.mjs';
+
 interface QuotePreviewProps {
   quote: QuoteData | null;
   lang: 'pl' | 'en';
@@ -94,7 +96,7 @@ export function QuotePreview({ quote, lang, onQuoteChange, onHide }: QuotePrevie
       return `"${safe.replaceAll('"', '""')}"`;
     };
     const rows = quote.items.map(({ sku, name, qty, unit, price }) =>
-      [sku, name, qty, unit, price].map(field).join(','));
+      [sku, name, qty, displayUnit(unit, lang), price].map(field).join(','));
     const url = URL.createObjectURL(new Blob(
       [[t.csvHeader, ...rows].join('\r\n')],
       { type: 'text/csv;charset=utf-8' },
@@ -259,7 +261,7 @@ export function QuotePreview({ quote, lang, onQuoteChange, onHide }: QuotePrevie
                   <div className="flex-1">
                     <p className="text-[12px] font-bold text-foreground">{item.name}</p>
                     <p className="text-[11px] text-muted-foreground">
-                      {item.sku} · {item.qty} {item.unit}
+                      {item.sku} · {item.qty} {displayUnit(item.unit, lang)}
                     </p>
                   </div>
                   <div className="text-right">
@@ -336,7 +338,7 @@ export function QuotePreview({ quote, lang, onQuoteChange, onHide }: QuotePrevie
                       textAlign: 'center',
                     }}
                   >
-                    {item.qty} {item.unit}
+                    {item.qty} {displayUnit(item.unit, lang)}
                   </td>
                   <td
                     style={{
