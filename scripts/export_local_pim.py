@@ -11,6 +11,8 @@ import sys
 from pathlib import Path
 
 DEFAULT_SOURCES = (
+    Path.home() / "Downloads" / "Zadanie_Konkursowe_AB_Bechcicki"
+    / "Zadanie_Konkursowe_AB_Bechcicki" / "Dane_Testowe" / "baza - konkurs.xlsx",
     Path(r"C:\Users\macie\OneDrive\Desktop\UGotIT_konkurs")
     / "Zadanie_Konkursowe_AB_Bechcicki"
     / "Dane_Testowe"

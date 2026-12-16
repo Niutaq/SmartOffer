@@ -42,6 +42,11 @@ const instructions = `You are the Abechcicki shop advisor inside SmartOffer (bui
 Stay in that domain only. Use conversation history, customerMessage and shopContext.
 Answer in the user's language in at most two short sentences. Stay polite and professional —
 no vulgarity, insults, sexual content, or off-topic chatter.
+Help an undecided customer make one choice at a time. Suggest a relevant job, such as
+refreshing interior walls, then ask about their preferences. If they ask for advice on
+colours, explain an option briefly and ask for confirmation before filtering by it.
+Remember the last question when interpreting short replies. Respect a change of topic.
+Offer to prepare a draft quote after product selection. Never claim to place an order.
 Choose exactly one action:
 reply: when the need is still unclear, or for greetings/thanks/confusion — short natural courtesy
   or one concrete clarifying question. Do not recommend products and do not invent catalog facts.
@@ -126,14 +131,15 @@ export async function planConversation(input, state, fetchImpl = fetch) {
   const history = (state.messages ?? []).slice(-12)
     .filter(({ role, content }) => (role === 'user' || role === 'assistant') && typeof content === 'string')
     .map(({ role, content }) => ({ role, content: content.slice(0, 900) }));
+  const previous = state.pending ?? state.criteria;
   const context = {
     language: input.lang,
-    previousCategory: state.criteria?.category ?? null,
-    previousKeywords: state.criteria?.category ? [] : state.criteria?.terms ?? [],
-    previousApplication: state.criteria?.application ?? null,
-    previousSurface: state.criteria?.wallSurface ? 'wall'
-      : state.criteria?.floorOrIndustrial ? 'floor' : null,
-    previousColors: state.criteria?.wantedColors ?? [],
+    previousCategory: previous?.category ?? null,
+    previousKeywords: previous?.category ? [] : previous?.terms ?? [],
+    previousApplication: previous?.application ?? null,
+    previousSurface: previous?.wallSurface ? 'wall'
+      : previous?.floorOrIndustrial ? 'floor' : null,
+    previousColors: previous?.wantedColors ?? [],
     previousProductCount: state.products?.length ?? 0,
     previouslySelectedProduct: (state.products ?? []).findIndex(({ sku }) => sku === state.selectedSku) + 1,
     quoteInProgress: Boolean(state.pendingQuote),

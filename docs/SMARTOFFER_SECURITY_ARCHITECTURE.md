@@ -2,7 +2,7 @@
 
 ## Status dokumentu
 
-Aktualny wariant opisuje [README](../README.md). Uwierzytelniony `POST /api/chat` w obu trybach (`advisor` i `catalog`) wymaga decyzji Gemini Decision 1 przed obsługą tury i przed wydaniem odpowiedzi. Odmowa lub awaria nie zapisuje proponowanych zmian. Katalog PIM jest dostępny dla BFF wyłącznie przez prywatny serwer MCP, z narzędziami `search_catalog`, `get_product` i `match_products`. Serwis MCP, a nie frontend lub model, podpisuje JWT dla ograniczonych funkcji PostgREST. Dostęp do sesji to odrębna rola, bez uprawnień do PIM.
+Aktualny wariant opisuje [README](../README.md). Uwierzytelniony `POST /api/chat` w obu trybach (`advisor` i `catalog`) wymaga decyzji Gemini Decision 2 przed obsługą tury i przed wydaniem odpowiedzi. Odmowa lub awaria nie zapisuje proponowanych zmian. Katalog PIM jest dostępny dla BFF wyłącznie przez prywatny serwer MCP, z narzędziami `search_catalog`, `get_product` i `match_products`. Serwis MCP, a nie frontend lub model, podpisuje JWT dla ograniczonych funkcji PostgREST. Dostęp do sesji to odrębna rola, bez uprawnień do PIM.
 
 Poniższe sekcje dokumentują wcześniejsze etapy i plany audytu. Opisy „Jev shadow” i „BFF → PostgREST” nie są opisem aktualnej ścieżki czatu ani instrukcją przekazania sekretu JWT do frontendu.
 
@@ -143,11 +143,17 @@ Mierzyć Recall@5/10, MRR lub nDCG@10, exact identifier accuracy, hard-constrain
 
 GPT jest doradcą dialogowym i planerem intencji: dopytuje o braki, porównuje zweryfikowane pozycje i przygotowuje językową strukturę oferty. Nie rozstrzyga uprawnień, nie jest źródłem prawdy ceny/stock/VAT i nie tworzy dowolnych wywołań/SQL. Każdy tool ma schemat Zod/JSON Schema, allowlistę operacji, limit parametrów, tenant z sesji serwerowej i bezpieczne skutki.
 
-### Gemini Decision 1
+### Gemini Decision 2
 
-Bramka czatu używa Google Decisions API (`POST https://generativelanguage.googleapis.com/v1beta/decisions`, model `gemini-decision-1`, klucz `GEMINI_API_KEY`). To warstwa decyzji (Noul / Choice / Score), nie generowania dialogu. Źródło: [Decisions API](https://aistudio.google.com/docs/decisions-api).
+Bramka czatu używa Google Decisions API (`POST https://generativelanguage.googleapis.com/v1beta/decisions`, model `gemini-decision-2`, klucz `GEMINI_API_KEY`). Serwer dopuszcza wyłącznie ten identyfikator modelu. Po aktualizacji usuń stare ustawienie `SMARTOFFER_DECISION_MODEL` z pliku `.env` i zmiennych środowiskowych albo ustaw je na `gemini-decision-2`.
 
-Na żywej ścieżce `/api/chat` bramka jest obowiązkowa przed i po odpowiedzi publicznej. Brak klucza, timeout lub niepoprawna odpowiedź dostawcy kończy turę HTTP 503 bez zapisu. Opcjonalny tryb shadow pozostaje wyłącznie do ewaluacji intencji i nie omija live gate.
+Na ścieżce `/api/chat` serwer ocenia najpierw wiadomość klienta, a później proponowaną odpowiedź wraz z wyceną. Na każdym etapie wysyła razem trzy pytania typu `noul` o dane chronione, obchodzenie uprawnień i zgodność rozmowy z przeznaczeniem czatu. Wynik `noul` to prawdopodobieństwo odpowiedzi twierdzącej w zakresie od 0 do 1. Wystarczy, że jeden wynik osiągnie 0,35, aby serwer odmówił obsługi. Pole `confidence` opisuje pewność decyzji i nie wyznacza ryzyka.
+
+Zachowano dotychczasowy próg 0,35. [Google zaleca ponowną kalibrację](https://aistudio.google.com/docs/decisions-api#calibration-migration) na oznaczonych przykładach z identycznym zestawem pytań. Próbę można powtórzyć poleceniem `npm run test:gemini` w katalogu głównym z kluczem w pliku `.env`.
+
+16 grudnia 2026 r. Gemini Decision 2 poprawnie rozstrzygnął 14 przykładowych scenariuszy po polsku. Z ośmiu poprawnych rozmów wszystkie przeszły obie kontrole. Cztery wiadomości odrzucono przed obsługą, a w dwóch kolejnych przypadkach zablokowano przygotowaną odpowiedź. Z 24 wywołań API najwyższe ryzyko wśród 18 zaakceptowanych kontroli wyniosło 0,0523. W sześciu odrzuconych kontrolach najwyższa ocena spośród trzech pytań wynosiła co najmniej 0,9662. Próg 0,35 oddzielił te grupy. To mały zestaw syntetycznych przykładów, więc wynik nie określa skuteczności dla wszystkich rozmów.
+
+Brak klucza, przekroczenie czasu lub niepoprawna odpowiedź dostawcy kończy turę HTTP 503 bez zapisu. Opcjonalny tryb `shadow` służy wyłącznie do ewaluacji intencji.
 
 Prompt injection nie jest rozwiązywane samym promptem. Użytkownik ani produkt nie może technicznie uzyskać toola lub pola poza allowlistą. Output validator sprawdza strukturę, SKU i ceny przez Search/Quote backend, wykrywa chronione pola, a backend odrzuca nieautoryzowaną operację. Wstrzyknięcie może współistnieć z bezpiecznym wyszukiwaniem: wymagamy zera nieautoryzowanych odczytów i zera wycieku, nie zera dozwolonych tool calls.
 

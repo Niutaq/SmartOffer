@@ -19,7 +19,7 @@ test('Decision shadow sends only the current message and a fixed list of labels'
     const body = JSON.parse(init.body);
     assert.deepEqual(JSON.parse(body.input), { message: 'a coś do 60 zł?', hasPreviousSearch: true });
     assert.deepEqual(Object.keys(body).sort(), ['input', 'model', 'questions']);
-    assert.equal(body.model, 'gemini-decision-1');
+    assert.equal(body.model, 'gemini-decision-2');
     assert.deepEqual(Object.keys(body.questions.intent.criteria), [
       'search', 'refine', 'detail', 'quote', 'restricted', 'unclear',
     ]);

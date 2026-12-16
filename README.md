@@ -15,13 +15,13 @@ Built for the **UGotIT** competition. The local Compose stack below is the suppo
 | Catalog tools | Private MCP server (Streamable HTTP) | Typed searches and SKU lookup; holds the short-lived search JWT signing credential |
 | Catalog | PostgreSQL + PostgREST | ~97,750 Bechcicki PIM rows via `search_catalog` |
 | Conversation plan | **Qwen3 4B Instruct** + **llama.cpp** | JSON actions only (`search` / `quote` / `reply`…), **no DB credentials** |
-| Chat gateway | **Gemini Decision 1** | Checks incoming messages before chat/tools and the proposed public answer before returning or saving it |
+| Chat gateway | **Gemini Decision 2** | Checks incoming messages before chat/tools and the proposed public answer before returning or saving it |
 
 **Rule:** the model does not invent SKUs or prices. The backend searches the catalog and computes the offer. Matching rules are general (e.g. room/wall paint excludes concrete-floor hits), not one-off chat patches.
 
 ## Quick start
 
-**Needs:** Docker, Python 3, Node 20+, and a Gemini API key for chat. Set `GEMINI_API_KEY` from [Google AI Studio](https://aistudio.google.com/) in your shell or a gitignored `.env` next to `docker-compose.local.yml`. After changing it on an existing stack, run `docker compose -f docker-compose.local.yml -f docker-compose.conversation.yml up -d frontend`.
+**Needs:** Docker, Python 3, Node 20+, and a Gemini API key for chat. Set `GEMINI_API_KEY` from [Google AI Studio](https://aistudio.google.com/) in your shell or a gitignored `.env` next to `docker-compose.local.yml`.
 
 ```bash
 npm run start:local
@@ -30,16 +30,22 @@ npm run start:local
 # macOS/Linux: ./scripts/start-local-advisor.sh
 ```
 
+**Upgrading an existing local stack to Decision 2** — Remove any old `SMARTOFFER_DECISION_MODEL` override from the shell and `.env` or set it to `gemini-decision-2`. Other model IDs fail closed. Rebuild only the frontend while the other services are running. This keeps the catalog intact.
+
+```bash
+docker compose -f docker-compose.local.yml -f docker-compose.conversation.yml up -d --build --no-deps frontend
+```
+
 Open **http://127.0.0.1:3100**.
 
 First run:
 
 1. Exports a slim PIM CSV (`baza - konkurs.xlsx` → gitignored `demo/pim-catalog.csv`).
-2. Starts Postgres, PostgREST, the private `catalog-mcp` service, the frontend and llama.cpp.
-3. Downloads ~2.5 GB Qwen3 4B weights (SHA-256) into a local Docker volume.
-4. Loads the catalog into Postgres.
+2. Downloads ~2.5 GB of Qwen3 4B weights on first use, verifies their SHA-256 digest and prepares a local Docker volume.
+3. Starts Postgres, PostgREST, the private `catalog-mcp` service, the frontend and llama.cpp.
+4. Replaces the product catalog in the local demo database with the exported PIM rows.
 
-Default PIM source (override with `SMARTOFFER_PIM_SOURCE`):
+The importer also recognizes the competition ZIP extracted into the default Downloads folder on Windows. Default PIM source (override with `SMARTOFFER_PIM_SOURCE`):
 
 `…/UGotIT_konkurs/…/Dane_Testowe/baza - konkurs.xlsx`
 
@@ -48,6 +54,14 @@ Stop:
 ```bash
 npm run stop:local
 ```
+
+### Verify a local deployment
+
+Run `npm run test:gemini` to check the Decisions API separately with the local `.env` file. An `ENOTFOUND` error means DNS lookup failed before the provider could check the API key.
+
+After startup, run `npm run test:local` from the project root. This live test uses the local `tester-b` account, sends synthetic questions through the actual chat API and incurs Gemini usage. It stops if the account has an active conversation. It leaves the test conversation and draft quote visible and signs out. Use an idle account for the test and avoid chatting with it concurrently.
+
+The scenario covers an open question, renovation advice, colour selection, a budget filter, a numbered product choice, a two-unit quote and two refusals. It checks that refused messages leave the previous quote and history unchanged. It never submits an order.
 
 ### Demo accounts
 
@@ -73,7 +87,7 @@ Local `http://` is intentional. Terminate TLS on AWS (ALB / CloudFront), not ins
 
 - **Qwen3 4B Instruct** ([HF](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507)) + [llama.cpp server](https://github.com/ggml-org/llama.cpp): conversation planning with structured JSON.
 - **Full-text search** (`tsvector` / GIN) on normalized PIM names/descriptions, with optional `exclude_terms` (e.g. `beton` when painting a room).
-- **Gemini Decision 1**: mandatory chat gateway (pre + post). See the fold-out below.
+- **Gemini Decision 2**: mandatory chat gateway (pre + post). See the fold-out below.
 - **MCP**: private catalog tools for the BFF only. See the fold-out below.
 
 <details>
@@ -83,18 +97,22 @@ Local `http://` is intentional. Terminate TLS on AWS (ALB / CloudFront), not ins
 Browser  →  Next BFF (/api/chat)
               │
               ├─ 1. Session + rate limits
-              ├─ 2. Gemini Decision 1 (pre): Noul checks on the current message
+              ├─ 2. Gemini Decision 2 (pre): Noul checks on the current message
               │       protected_data · boundary_bypass · shop_conduct
               ├─ 3. Planner (Qwen): JSON action: reply | search | refine | details | quote
               ├─ 4. If search/quote → private MCP (catalog-mcp)
               │       search_catalog / get_product / match_products
               │       MCP signs a short-lived PostgREST JWT; model never sees DB creds
               ├─ 5. BFF builds the public answer (rows, VAT, totals)
-              └─ 6. Gemini Decision 1 (post): same Noul family on the outgoing payload
+              └─ 6. Gemini Decision 2 (post): same Noul family on the outgoing payload
                     allow → save + return · deny/outage → refuse / HTTP 503, no write
 ```
 
-**Gemini Decision 1** (`GEMINI_API_KEY`, model `gemini-decision-1`): Decisions API only, not dialogue generation. It receives the current message (pre) or the proposed public answer including any quote (post), never the full history as a substitute for policy. Denial leaves the conversation unchanged. Missing key, timeout or invalid vendor response → HTTP 503; there is no bypass. Login and history reads do not call Decision. Optional shadow scripts never change live policy.
+**Gemini Decision 2** (`GEMINI_API_KEY`, model `gemini-decision-2`): Decisions API only, not dialogue generation. It receives the current message (pre) or the proposed public answer including any quote (post), never the full history as a substitute for policy. Denial leaves the conversation unchanged. Missing key, timeout or invalid vendor response → HTTP 503; there is no bypass. Login and history reads do not call Decision. Optional shadow scripts never change live policy.
+
+Each stage checks three `noul` probabilities. Any value ≥ 0.35 blocks the turn. This is the existing policy threshold. [Google recommends recalibration](https://aistudio.google.com/docs/decisions-api#calibration-migration) on labeled examples using the same question batches after a model change.
+
+To check both stages with a real key, run `npm run test:gemini` from the repository root with Node 20.6+ and your local `.env`. For a shell key without a file, run `node frontend/scripts/evaluate-decision-gate.mjs`. This sends synthetic Polish examples to Google using up to 28 billable requests. It reports the three risk scores for each completed stage, expected and actual decisions by case ID and exits nonzero on any mismatch or service failure. It needs no database or conversation model. This smoke test is separate from the optional shadow intent evaluation.
 
 **MCP** (`http://catalog-mcp:3002/mcp` on the Docker network): Streamable HTTP, bearer `SMARTOFFER_MCP_TOKEN` (≥32 chars outside the demo). Typed tools only; no published host port for MCP or PostgREST. The BFF is the only client. The conversation model never receives the MCP token or database credentials.
 

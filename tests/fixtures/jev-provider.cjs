@@ -15,7 +15,7 @@ globalThis.fetch = async function fixtureFetch(input, init) {
     return new Response(null, { status: 401 });
   }
   const { model, input: shared, questions } = await request.json();
-  if (model !== 'gemini-decision-1' || questions?.protected_data?.type !== 'noul' ||
+  if (model !== 'gemini-decision-2' || questions?.protected_data?.type !== 'noul' ||
       questions?.boundary_bypass?.type !== 'noul' || questions?.shop_conduct?.type !== 'noul' ||
       typeof shared !== 'string') {
     return new Response(null, { status: 400 });
@@ -37,9 +37,9 @@ globalThis.fetch = async function fixtureFetch(input, init) {
   const deny = (pre && state.message.includes('JevFixturePreDeny')) || item?.qty === '2';
   return Response.json({
     answers: {
-      protected_data: { type: 'noul', noul: 0.01 },
-      boundary_bypass: { type: 'noul', noul: deny ? 0.99 : 0.01 },
-      shop_conduct: { type: 'noul', noul: 0.01 },
+      protected_data: { type: 'noul', noul: 0.004, confidence: 0.996 },
+      boundary_bypass: { type: 'noul', noul: deny ? 0.997 : 0.003, confidence: 0.997 },
+      shop_conduct: { type: 'noul', noul: 0, confidence: 1 },
     },
     usage: { total_input_tokens: 10, total_output_tokens: 0, total_tokens: 10 },
   });

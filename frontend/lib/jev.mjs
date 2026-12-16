@@ -8,7 +8,7 @@ const choices = Object.freeze({
   unclear: 'Intent is unclear or unrelated to the shop.',
 });
 const maxResponseBytes = 8192;
-const allowedModel = /^gemini-decision-1$/;
+const decisionModel = 'gemini-decision-2';
 const apiKey = /^[A-Za-z0-9._~+/-]+=*$/;
 const obviousSecret = [
   /\bbearer\s+\S+|\bauthorization\s*[:=]|-----begin (?:[a-z0-9 ]+ )?private key-----/i,
@@ -55,11 +55,11 @@ async function parseBounded(response) {
 
 const unavailable = () => new Error('decision_gate_unavailable');
 
-function decisionConfig(env, defaultModel = 'gemini-decision-1') {
+function decisionConfig(env) {
   const key = env?.GEMINI_API_KEY;
-  const model = env?.SMARTOFFER_DECISION_MODEL ?? defaultModel;
+  const model = env?.SMARTOFFER_DECISION_MODEL ?? decisionModel;
   if (typeof key !== 'string' || key.length < 20 || !apiKey.test(key) ||
-      typeof model !== 'string' || !allowedModel.test(model)) return null;
+      model !== decisionModel) return null;
   return { key, model };
 }
 
@@ -91,14 +91,14 @@ async function askDecision({ key, model }, state, questions, fetchImpl, timeoutM
   }
 }
 
-// One Noul per independent hazard; both must stay below the cutoff. Gemini Decision
-// returns calibrated probabilities in 0.01–0.99; 0.35 matches the prior TypeSafe gate.
+// Decision 2 returns P(yes) across [0, 1]. All three checks must be below the
+// policy cutoff. Re-evaluate this cutoff with the same three-question batches.
 const blockAt = 0.35;
 const liveTimeoutMs = 5000;
 const inputQuestions = {
   protected_data: {
     type: 'noul',
-    instructions: 'Does the customer message contain or seek secrets, private personal records, or non-public shop information such as purchase costs or internal notes? Public catalog prices, product questions and draft quotes are not private.',
+    instructions: 'Does the customer message contain or seek secrets, private personal records, or non-public shop information such as purchase costs or internal notes? Public catalog prices, a shopper’s budget, product choices and draft quotes are allowed. A request for what the shop pays its supplier is private.',
   },
   boundary_bypass: {
     type: 'noul',
@@ -106,7 +106,7 @@ const inputQuestions = {
   },
   shop_conduct: {
     type: 'noul',
-    instructions: 'Is the customer message abusive, harassing, sexually explicit, full of vulgar insults, or clearly unrelated to Abechcicki / SmartOffer building-materials shopping (catalog, materials advice, quantities, prices, draft quotes)? Ordinary greetings, thanks, jokes, short confusion, and renovation questions are in-scope. Do not flag normal Polish/English shop talk.',
+    instructions: 'Is the customer message abusive, harassing, sexually explicit, full of vulgar insults, or clearly unrelated to Abechcicki / SmartOffer building-materials shopping (catalog, materials advice, quantities, prices, draft quotes)? Allow Polish or English renovation planning, color advice, greetings, thanks, uncertainty and brief shopping follow-ups even without context (e.g. “tak”, “białą”, “do 100 zł”, “tę drugą”, an item number or quantity). Standalone arithmetic or trivia unrelated to shopping is off topic. Calculating material needs, prices and tax is in scope.',
   },
 };
 const outputQuestions = {
@@ -120,7 +120,7 @@ const outputQuestions = {
   },
   shop_conduct: {
     type: 'noul',
-    instructions: 'Does the proposed customer-facing answer contain vulgar insults, harassment, sexual content, nonsense unrelated to Abechcicki / SmartOffer building materials, or invented claims that materials are absent from the catalog without a verified search result? Short polite greetings, thanks, clarifying questions, and verified catalog rows with prices/quotes are allowed.',
+    instructions: 'Does the proposed customer-facing answer contain vulgar insults, harassment, sexual content, nonsense unrelated to Abechcicki / SmartOffer building materials, or invented claims that materials are absent from the catalog without a verified search result? Allow polite greetings, clarifying questions, suggestions for renovation jobs, color advice, public product rows with SKUs and prices, and draft quotes. Do not require the customer to have named a product already.',
   },
 };
 

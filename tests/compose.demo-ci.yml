@@ -7,7 +7,7 @@ services:
   frontend:
     environment:
       SMARTOFFER_CHAT_MODE: catalog
-      SMARTOFFER_DECISION_MODEL: gemini-decision-1
+      SMARTOFFER_DECISION_MODEL: gemini-decision-2
       GEMINI_API_KEY: synthetic-ci-decision-key
       NODE_OPTIONS: --require=/opt/smartoffer-test/jev-provider.cjs
     volumes:

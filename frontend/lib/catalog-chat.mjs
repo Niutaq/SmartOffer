@@ -35,7 +35,7 @@ const ignoredWords = new Set((
   'maksymalnie najwyzej budzet ceny cena kosztuje tansze taniej tanszego przedmiotu mam ' +
   'find show search please need want looking for to the on and with under up budget something me'
 ).split(' '));
-const skuPattern = /\b[a-z]{2,8}-\d{2,12}\b/i;
+const skuPattern = /\b[a-z]{1,8}-\d{2,12}\b/i;
 const positions = ['pierwsz', 'drug', 'trzec'];
 const englishPositions = ['first', 'second', 'third'];
 const quoteRequest = /\b(ofert\w*|wycen\w*|quote|ile (?:to |bedzie )?wyjdzie|ile (?:to |bedzie )?kosztowa\w*|ile zaplace|laczny koszt|koszt calosci|how much (?:for|would|will|does|is))\b/;
@@ -63,7 +63,7 @@ const confusedOnly = /^(?:\?+|h+m+|eee+|uu+m+|co\??|what\??|sorry|nie rozumiem)[
 const listMetaQuestion = /\b(?:sa|jest|czy|kolor\w*|dostepn\w*|macie|masz|ktore|ktora|ktory|pasuj\w*|tez|z\s*tych|na\s+liscie|among\s+them|available|in\s+stock)\b/;
 const colorStems = ['bial', 'czarn', 'szar', 'czerwon', 'zielon', 'niebies', 'zolt', 'braz', 'bezow', 'kremow', 'green', 'blue', 'white', 'black', 'grey', 'gray', 'red', 'yellow'];
 const quoteUnits = [
-  [/^(szt|sztuki|sztuk|units?)$/, 'szt.'],
+  [/^(szt|sztuka|sztuke|sztuki|sztuk|units?)$/, 'szt.'],
   [/^(worek|worki|workow|bags?)$/, 'worek'],
   [/^(opak|opakowanie|opakowania|opakowan|packs?)$/, 'opak.'],
   [/^(litr|litry|litrow|liters?|litres?)$/, 'litr'],
@@ -515,6 +515,65 @@ function plannedColors(...groups) {
     .filter((color) => typeof color === 'string' && color.length >= 2 && color.length <= 40))].slice(0, 5);
 }
 
+function askPaintQuantity(state, product, pl) {
+  const askedForPieces = product.unit === 'szt.';
+  state.selectedSku = product.sku;
+  state.pendingQuote = { sku: product.sku, askedForPieces };
+  return askedForPieces
+    ? (pl ? 'Ile sztuk uwzględnić w wycenie?' : 'How many units should I quote?')
+    : (pl ? 'Podaj ilość i jednostkę do wyceny.' : 'Specify the quantity and unit for a quote.');
+}
+
+// Keep a proposed job separate from a confirmed catalog search. A short answer
+// can then select a colour without repeating the job, surface and budget.
+function guideWallPaint(text, facts, state, pl, colors) {
+  const step = state.pending?.paintStep;
+  if (facts.ambiguousCategory || facts.ambiguousApplication || facts.technical || facts.unsupported ||
+      facts.unknownBudget || facts.budget === 0 || facts.budget > 100_000_000 ||
+      facts.floorOrIndustrial || facts.application === 'outdoor' ||
+      (facts.category && facts.category !== 'paint') || colors.length || namedShade.test(text)) return null;
+
+  const short = text.replace(/[,.!?]+/g, ' ').trim().replace(/\s+/g, ' ');
+  const yes = /^(?:tak|ok|okej|jasne|dobrze|chetnie|poprosze|yes|sure)(?: (?:poprosze|prosze|pokaz|chce|please))?$/.test(short);
+  if (step && /^(?:nie|nie dziekuje|jednak nie|no|no thanks)$/.test(short)) {
+    state.pending = null;
+    return pl ? 'Co innego chcesz odnowić? Możesz opisać pomieszczenie lub rodzaj pracy.'
+      : 'What else would you like to renovate? Tell me about the room or the job.';
+  }
+  if (step === 'white' && yes) {
+    colors.push('biala');
+    return null;
+  }
+  const undecided = /\b(?:nie wiem|nie mam pomyslu|od czego zaczac|co kupic|not sure|where to start)\b/.test(text);
+  const renovation = !facts.category && !facts.productMention &&
+    /\b(?:remont\w*|wyremont\w*|renovat\w*)\b/.test(text) &&
+    (undecided || /\b(?:remont|remontuje|wyremontowac|renovate)(?: (?:pokoj\w*|salon\w*|mieszkan\w*|dom\w*|the room))?$/.test(short));
+  const painting = facts.category === 'paint' && (facts.wallSurface || step) &&
+    /\b(?:(?:po|od|prze)?mal(?:ow|uj)\w*|odswiez\w*|paint(?:ing)?)\b/.test(text);
+  const advice = (step || facts.wallSurface || facts.category === 'paint') &&
+    /\b(?:jak\w* (?:kolor\w*|odcien\w*)|(?:which|what) colou?r)\b/.test(text);
+  if (!renovation && !advice && !(step && undecided) && !(step && yes) &&
+      !(painting && !catalogRequest.test(text) && !/\bnie\b/.test(text))) return null;
+
+  const next = renovation ? 'offer' : advice || undecided ? 'white' : 'color';
+  state.pending = {
+    paintStep: next, category: 'paint', application: 'indoor', wallSurface: true, terms: ['farba'],
+    maxPriceCents: facts.budget ?? (step ? state.pending.maxPriceCents : null),
+  };
+  state.products = [];
+  state.criteria = null;
+  state.selectedSku = null;
+  state.pendingQuote = null;
+  if (next === 'offer') return pl
+    ? 'Możemy zacząć od odświeżenia ścian. Czy chcesz, żebym pomógł dobrać farbę do wnętrza?'
+    : 'We could start by refreshing the walls. Would you like help choosing an interior paint?';
+  if (next === 'white') return pl
+    ? 'Proponuję biel, jeśli chcesz rozjaśnić wnętrze. Pokazać białe farby do ścian?'
+    : 'I suggest white to brighten the room. Would you like to see white wall paints?';
+  return pl ? 'Biel rozjaśni pokój, a beż nada mu cieplejszy odcień. Jaki kolor ścian wybierasz?'
+    : 'White will brighten the room and beige will give it a warmer feel. Which wall colour would you like?';
+}
+
 export async function buildAdvisorReply(input, state, env, search = searchCatalog, model = planConversation) {
   if (protectedRequest.test(input.message)) return buildCatalogReply(input, state, env, search);
 
@@ -563,7 +622,8 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
   }
   const facts = factsFrom(text);
   const exactSku = text.match(skuPattern)?.[0].toUpperCase() ?? null;
-  const position = selectedPosition(text);
+  const pickingNumber = state.criteria?.guidedPaint && !state.pendingQuote && /^[1-3][.]?$/.test(text);
+  const position = pickingNumber ? Number(text[0]) - 1 : selectedPosition(text);
   const quoteCommand = quoteRequest.test(text);
   const costIntent = listTotalRequest.test(text) || listCostQuestion.test(text) || quoteCommand ||
     (/^(?:calosc|wszystk\w*|cala sume|all(?: of them)?)[.!? ]*$/.test(text));
@@ -602,12 +662,18 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
   const negativeColorPhrase = original.match(/\b(?:nie|bez)\s+(?:(?:farb\p{L}*|kolor\p{L}*|odcieni\p{L}*)\s+)?(\p{L}+(?:-\p{L}+)?)\b/iu);
   const rejectedColors = negativeColorPhrase ? paintColors(negativeColorPhrase[1]) : [];
   const requestedColors = paintColors(original).filter((color) => !rejectedColors.includes(color));
+  if (!costIntent && !asksPrice && !exactSku && !rejectedColors.length && !forceColorSearch) {
+    const question = guideWallPaint(text, facts, state, pl, requestedColors);
+    if (question) return { intent: 'unclear', response: { output: question } };
+  }
+  const guidedColor = state.pending?.paintStep && requestedColors.length > 0 &&
+    (!facts.category || facts.category === 'paint') && !exactSku;
   const paintContext = facts.category === 'paint' || (!facts.category && context?.category === 'paint');
   const historyColors = plannedColors(context?.wantedColors, paintColors(recentUserBlob(state)));
   const wantsDifferentColor = paintContext && (differentPaintColor.test(text) || rejectedColors.length > 0);
   const shadeTerm = paintContext && !requestedColors.length && !wantsDifferentColor
     ? text.match(namedShade)?.[1]?.split('-').filter((term) => term.length >= 2 && term.length <= 40) ?? [] : [];
-  const colorFollowup = paintContext && (forceColorSearch || wantsDifferentColor ||
+  const colorFollowup = paintContext && (guidedColor || forceColorSearch || wantsDifferentColor ||
     (!facts.category && (shadeTerm.length ||
       ((requestedColors.length || historyColors.length) && (colorOnly.test(text) || wantsProduct || forceColorSearch)))));
   const phrase = text.match(asksPrice ? namedPrice : namedSearch)?.[1];
@@ -635,6 +701,15 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
   ) && (!quoteCommand || Boolean(facts.category) || literalTerms.length > 0 || Boolean(exactSku) ||
     forceColorSearch ||
     (facts.category === 'paint' && (requestedColors.length || wantsDifferentColor || shadeTerm.length)));
+  const pickingPaint = pickingNumber || state.criteria?.guidedPaint && position >= 0 && !facts.category && !exactSku &&
+    /^(?:(?:biore|wybieram|wezme|poprosze|te|ta|the|take|i choose)\s+)*(?:pierwsz\w*|drug\w*|trzec\w*|first|second|third)(?:\s+(?:z listy|one))?[.! ]*$/.test(text);
+  if (pickingPaint && !products[position]) {
+    return { intent: 'unclear', response: { output: pl ? 'Wskaż pozycję z ostatniej listy.' : 'Please choose an item from the last list.' } };
+  }
+  const quantityAnswer = state.pendingQuote?.askedForPieces && /^[1-9]\d{0,2}$/.test(text)
+    ? { quantity: Number(text), unit: 'szt.' } : requestedQuantity(text);
+  const explicitQuote = (quoteCommand || state.pendingQuote?.sku) && quantityAnswer && products.length &&
+    (exactSku || position >= 0 || state.selectedSku || products.length === 1) && !facts.category;
   const directAction = asksPrice
     ? (exactSku || facts.category || pendingPrice || literalTerms.length || products.length ? (exactSku || facts.category || pendingPrice || literalTerms.length ? 'search' : 'details') : null)
     : forceColorSearch ? 'search'
@@ -643,7 +718,8 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
           : explicitSearch ? 'search'
             : !quoteCommand && followup ? (pendingSearch ? 'search' : 'refine')
               : !quoteCommand && catalogReference.test(text) ? 'details' : null;
-  let turn = normalizeAdvisorTurn(directAction ? emptyTurn(directAction) : await model(input, state));
+  const actionHint = explicitQuote ? 'quote' : pickingPaint ? 'details' : guidedColor ? 'search' : directAction;
+  let turn = normalizeAdvisorTurn(actionHint ? emptyTurn(actionHint) : await model(input, state));
   if (!turn) {
     turn = normalizeAdvisorTurn(inferFallbackTurn(input, state, facts));
     if (!turn) throw new Error('conversation_model_unavailable');
@@ -700,7 +776,7 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
     turn.product ? products[turn.product - 1] :
     products.find(({ sku }) => sku === (state.pendingQuote?.sku ?? state.selectedSku)) ??
       (products.length === 1 || (products.length && referringPrior) ? products[0] : null);
-  const quantity = requestedQuantity(text) ??
+  const quantity = quantityAnswer ??
     (state.pendingQuote && (exactSku || position >= 0) && !facts.technical ? state.pendingQuote.quantity : null);
   const quoteRequested = quoteCommand ||
     (state.pendingQuote && (quantity || turn.action === 'quote'));
@@ -734,6 +810,10 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
             'Which product do you mean? Give its name or tell me what you need.'), {}, false);
       }
     } else {
+      if (pickingPaint) {
+        const prompt = askPaintQuantity(state, selected, pl);
+        return respond('detail', [advisorProductLabel(selected, pl), prompt].join('\n\n'), {}, false);
+      }
       state.selectedSku = selected.sku;
       const description = asksPrice ? '' : escapeMarkdown(selected.description ?? '');
       const priceMissing = asksPrice && moneyToCents(selected.price) === null
@@ -845,7 +925,7 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
     return respond('unclear', pl ? 'Podaj budżet albo wskaż produkt, do którego mam porównać cenę.' :
       'Tell me your budget or which product price to compare against.');
   }
-  if (!exactSku && (!terms.length || (!directAction && !application && needsApplication.has(category) && effectiveAction === 'search'))) {
+  if (!exactSku && (!terms.length || (!actionHint && !application && needsApplication.has(category) && effectiveAction === 'search'))) {
     state.pending = {
       category, terms, application, maxPriceCents: facts.budget ?? rememberedBudget,
       wallSurface: facts.wallSurface || Boolean(saved?.wallSurface),
@@ -904,10 +984,28 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
       catalogPaintColors(product).some((color) => knownWanted.includes(color)));
     if (matched.length) results = matched;
   }
+  const guidedPaint = category === 'paint' && !exactSku && application === 'indoor' &&
+    Boolean(guidedColor || lastCategory?.guidedPaint);
+  if (guidedPaint && wantedColors.length === 1 && knownWanted.length === 1) {
+    const color = knownWanted[0];
+    const isWallPaint = ({ name, price }) => moneyToCents(price) > 0 &&
+      /\b(?:scian\w*|wall\w*)\b/.test(normalize(name)) &&
+      !/\b(?:tester\w*|probk\w*|samples?)\b/.test(normalize(name));
+    const paints = results.filter(isWallPaint);
+    // The full-text index uses exact words. Try one other adjective form
+    // (e.g. "beżowa farba" vs "beżowy mat"), preserving every other filter.
+    if (!paints.length && color.endsWith('a') && !excludedColors.length) {
+      const variant = color.slice(0, -1) + (color.endsWith('ka') ? 'i' : 'y');
+      const alternate = await search({ ...criteria, terms: terms.map(t => t === color ? variant : t) }, env);
+      paints.push(...alternate.filter(product => isWallPaint(product) && catalogPaintColors(product).includes(color)));
+    }
+    results = paints.slice(0, 3);
+  }
   const shadeTerms = changeColor ? shadeTerm : saved?.shadeTerms ?? lastCategory?.shadeTerms ?? [];
   Object.assign(state, {
     criteria: {
       ...criteria,
+      ...(guidedPaint ? { guidedPaint: true } : {}),
       ...(wantedColors.length ? { wantedColors } : {}),
       ...(excludedColors.length ? { excludedColors } : {}),
       ...(shadeTerms.length ? { shadeTerms } : {}),
@@ -918,7 +1016,7 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
     ? (pl ? 'Nie znalazłem w katalogu farby w pasującym kolorze.' : 'I could not find paint in a matching color in the catalog.')
     : (pl ? 'Brak produktów spełniających te warunki w katalogu.' : 'No catalog products meet these conditions.');
   const catalog = results.length
-    ? results.map((product) => '- ' + advisorProductLabel(product, pl)).join('\n')
+    ? results.map((product, index) => (guidedPaint ? (index + 1) + '. ' : '- ') + advisorProductLabel(product, pl)).join('\n')
     : noMatch;
   // Cost / m² estimate from the planner or explicit cost wording — still computed by the backend.
   const estimateRequested = turn.wantsEstimate || costIntent;
@@ -941,6 +1039,13 @@ export async function buildAdvisorReply(input, state, env, search = searchCatalo
         : 'Give the room area in m² so I can estimate litres and a total.';
       return respond(effectiveAction, [catalog, hint].join('\n\n'), {}, false);
     }
+  }
+  if (guidedPaint) {
+    const next = !results.length
+      ? (pl ? 'Sprawdzić inny kolor lub zmienić budżet?' : 'Try a different colour or budget?')
+      : results.length === 1 ? askPaintQuantity(state, results[0], pl)
+        : (pl ? 'Którą farbę wycenimy? Podaj numer z listy.' : 'Which paint should I quote? Choose a number from the list.');
+    return respond(effectiveAction, [catalog, next].join('\n\n'), {}, false);
   }
   return respond(effectiveAction, catalog, {}, false);
 }

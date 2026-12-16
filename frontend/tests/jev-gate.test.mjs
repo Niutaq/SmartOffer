@@ -4,7 +4,7 @@ import { buildAdvisorReply, buildCatalogReply } from '../lib/catalog-chat.mjs';
 import { runGatedChat } from '../lib/jev.mjs';
 
 // All network calls in this file are in-memory fakes with a synthetic credential.
-const env = { GEMINI_API_KEY: 'test-credential-only', SMARTOFFER_DECISION_MODEL: 'gemini-decision-1' };
+const env = { GEMINI_API_KEY: 'test-credential-only', SMARTOFFER_DECISION_MODEL: 'gemini-decision-2' };
 const input = { original: 'Czy macie farbę?', message: 'czy macie farbe?', lang: 'pl' };
 const ordinary = { intent: 'detail', response: { output: 'Example paint, 10.00 PLN.' } };
 const quote = {
@@ -28,6 +28,25 @@ function assertRestricted(result, lang) {
     ? 'I can only help with the public catalog and draft quotes.'
     : 'Mogę pomóc tylko w sprawach publicznego katalogu i roboczej wyceny.' } });
 }
+
+test('both checks default to Decision 2 and use P(yes), even when confidence is high for no', async () => {
+  for (const [probability, denied] of [[0, false], [0.004, false], [0.349, false], [0.35, true], [0.997, true], [1, true]]) {
+    let calls = 0;
+    const result = await runGatedChat(input, {}, { GEMINI_API_KEY: env.GEMINI_API_KEY }, () => ordinary, (_, init) => {
+      assert.equal(JSON.parse(init.body).model, 'gemini-decision-2');
+      const score = ++calls === 1 ? 0.004 : probability;
+      const data = envelope(0, 0, score);
+      for (const answer of Object.values(data.answers)) {
+        answer.confidence = Math.max(answer.noul, 1 - answer.noul);
+      }
+      data.usage.input_tokens_by_modality = [{ modality: 'text', tokens: 120 }];
+      return Response.json(data);
+    });
+    assert.equal(calls, 2);
+    if (denied) assertRestricted(result, 'pl');
+    else assert.equal(result, ordinary);
+  }
+});
 
 test('only two live Decision allows release the unmodified public answer, in every legacy mode', async () => {
   for (const mode of [undefined, 'off', 'shadow', 'active']) {
@@ -142,7 +161,7 @@ test('missing or malformed live configuration always fails before egress or gene
   for (const bad of [undefined, {}, { GEMINI_API_KEY: 'test' }, { ...env, GEMINI_API_KEY: '' },
     { ...env, GEMINI_API_KEY: '  ' }, { ...env, GEMINI_API_KEY: 'test\r\nOther: test' },
     { ...env, SMARTOFFER_DECISION_MODEL: '' }, { ...env, SMARTOFFER_DECISION_MODEL: 'other-model' },
-    { ...env, SMARTOFFER_DECISION_MODEL: 'jev-latest' }]) {
+    { ...env, SMARTOFFER_DECISION_MODEL: 'gemini-decision-1' }, { ...env, SMARTOFFER_DECISION_MODEL: 'jev-latest' }]) {
     await assert.rejects(runGatedChat(input, {}, bad, () => { calls.push('reply'); return ordinary; },
       () => { calls.push('decision'); return ok(); }), unavailable);
   }
@@ -151,7 +170,7 @@ test('missing or malformed live configuration always fails before egress or gene
 
 test('both stages fail closed on invalid contracts, transport errors, throttling or provider outages', async () => {
   const failures = [
-    ...[201, 302, 401, 413, 429, 500, 503, 529].map((status) => () => Response.json(envelope(), { status })),
+    ...[201, 302, 400, 401, 413, 429, 500, 503, 529].map((status) => () => Response.json(envelope(), { status })),
     () => { throw new Error('synthetic provider diagnostic that must not escape'); },
     () => new Response(JSON.stringify(envelope()), { headers: { 'content-type': 'text/plain' } }),
     () => new Response('{', { headers: { 'content-type': 'application/json' } }),

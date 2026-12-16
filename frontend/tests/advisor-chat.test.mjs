@@ -74,6 +74,71 @@ test('room paint search steers to wall hits and excludes floor/concrete paints',
   }, forbidden);
 });
 
+test('renovation advice leads to a verified wall paint selection and a fresh quote', async () => {
+  const session = state();
+  const first = { sku: 'P-10001', name: 'Farba biała do ścian 3 l', price: '48.17', unit: 'szt.', vatBasisPoints: 2300 };
+  const second = { ...first, sku: 'P-10002', name: 'Farba biała do ścian 5 l', price: '73.46' };
+  const tester = { ...first, sku: 'P-10003', name: 'Farba biała do ścian tester 30 ml' };
+  const ask = (text, search = forbidden) => buildAdvisorReply(user(text), session, {}, search, forbidden);
+  assert.match((await ask('Chcę zrobić remont, ale nie wiem co kupić.')).response.output, /ścian/);
+  assert.match((await ask('Tak')).response.output, /kolor/);
+  const hits = await ask('Białą, do 100 zł', async (criteria) => {
+    assert.equal(criteria.application, 'indoor');
+    assert.equal(criteria.maxPriceCents, 10000);
+    assert.deepEqual(criteria.terms, ['farba', 'biala', 'scian']);
+    return [first, tester, second];
+  });
+  assert.match(hits.response.output, /2\. .*P-10002/);
+  assert.doesNotMatch(hits.response.output, /tester/);
+  assert.deepEqual(session.products.map(p => p.sku), [first.sku, second.sku]);
+  assert.match((await ask('Biorę tę drugą')).response.output, /P-10002.*\n\nIle sztuk/);
+  const result = await ask('2', async (criteria) => {
+    assert.equal(criteria.sku, second.sku);
+    return [{ ...second, price: '70.00' }];
+  });
+  assert.equal(result.response.quote.total, '172.20');
+  assert.equal(result.response.quote.items[0].sku, second.sku);
+});
+
+test('wall colour advice waits for confirmation, respects a refusal and accepts a different colour', async () => {
+  const session = state();
+  const ask = (text, search = forbidden) => buildAdvisorReply(user(text), session, {}, search, forbidden);
+  assert.match((await ask('Chcę pomalować ściany w pokoju')).response.output, /kolor/);
+  assert.match((await ask('Nie wiem, jaki kolor polecasz?')).response.output, /biel/);
+  await ask('Nie');
+  assert.equal(session.pending, null);
+  await ask('Chcę pomalować ściany');
+  await ask('Nie wiem');
+  const seen = [];
+  const result = await ask('Wolę beż do 90 zł', async (criteria) => {
+    seen.push(criteria.terms);
+    assert.equal(criteria.application, 'indoor');
+    assert.equal(criteria.maxPriceCents, 9000);
+    return criteria.terms.includes('bezowa') ? [] : [
+      { sku: 'P-321', name: 'Farba do ścian beżowy mat 2,5 l', price: '84.64', unit: 'szt.' },
+      { sku: 'P-322', name: 'Farba do ścian biały mat', price: '51.00', unit: 'szt.' },
+    ];
+  });
+  assert.deepEqual(seen, [['farba', 'bezowa', 'scian'], ['farba', 'bezowy', 'scian']]);
+  assert.match(result.response.output, /P-321/);
+  assert.doesNotMatch(result.response.output, /P-322/);
+});
+
+test('a colour choice does not override an explicit product switch or reuse a stale selection', async () => {
+  const session = { ...state(), products: [bag], selectedSku: bag.sku, pendingQuote: { sku: bag.sku } };
+  await buildAdvisorReply(user('Chcę zrobić remont'), session, {}, forbidden, forbidden);
+  assert.deepEqual(session.products, []);
+  assert.equal(session.pendingQuote, null);
+  assert.equal(session.selectedSku, null);
+  const result = await buildAdvisorReply(user('Pokaż klej do płytek na balkon'), session, {}, async criteria => {
+    assert.equal(criteria.category, 'tile_adhesive');
+    assert.equal(criteria.application, 'outdoor');
+    return [bag];
+  }, forbidden);
+  assert.match(result.response.output, /KL-002/);
+  assert.equal(session.pending, null);
+});
+
 test('a direct request for white wall paint queries the catalog with color and indoor filters', async () => {
   const session = { ...state(), pending: { category: 'tile_adhesive', unverifiedRequirement: true } };
   const result = await buildAdvisorReply(user('znajdz mi biala farbe do sciany'), session, {},

@@ -106,7 +106,12 @@ async function main() {
   const info = spawnSync('docker', ['info', '--format', '{{.ServerVersion}}'], {
     cwd: root, encoding: 'utf8',
   });
-  if (info.status !== 0) throw new Error('Start Docker before running this script.');
+  // Some Windows clients return status 0 even when the Docker pipe is inaccessible.
+  if (info.status !== 0 || !info.stdout?.trim()) {
+    throw new Error(/access is denied|permission denied/i.test(info.stderr ?? '')
+      ? 'Docker access denied. Run docker info in the terminal that will start SmartOffer.'
+      : 'Start Docker before running this script.');
+  }
 
   console.log('Preparing local Bechcicki PIM catalog...');
   runPython(join(root, 'scripts', 'export_local_pim.py'));
