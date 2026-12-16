@@ -102,7 +102,32 @@ function prepareWeights(modelFile) {
   ]);
 }
 
+function loadDotEnv(filePath) {
+  if (!existsSync(filePath)) return;
+  const content = readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
+  for (const rawLine of content.split(/\r?\n/)) {
+    let line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    if (line.startsWith('export ')) line = line.slice('export '.length).trimStart();
+    const eq = line.indexOf('=');
+    if (eq === -1) continue;
+    const key = line.slice(0, eq).trim();
+    if (!key || process.env[key] !== undefined) continue;
+    let value = line.slice(eq + 1).trim();
+    if (
+      value.length >= 2
+      && value[0] === value[value.length - 1]
+      && (value[0] === '"' || value[0] === "'")
+    ) {
+      value = value.slice(1, -1);
+    }
+    process.env[key] = value;
+  }
+}
+
 async function main() {
+  loadDotEnv(join(root, '.env'));
+
   const info = spawnSync('docker', ['info', '--format', '{{.ServerVersion}}'], {
     cwd: root, encoding: 'utf8',
   });

@@ -27,10 +27,10 @@ Built for the **UGotIT** competition. The local Compose stack below is the suppo
 npm run start:local
 # or: node scripts/start-local-advisor.mjs
 # Windows: .\scripts\start-local-advisor.ps1
-# macOS/Linux: ./scripts/start-local-advisor.sh
+# macOS/Linux (executable permission is tracked in git): ./scripts/start-local-advisor.sh
 ```
 
-**Upgrading an existing local stack to Decision 2** — Remove any old `SMARTOFFER_DECISION_MODEL` override from the shell and `.env` or set it to `gemini-decision-2`. Other model IDs fail closed. Rebuild only the frontend while the other services are running. This keeps the catalog intact.
+**Upgrading an existing local stack to Decision 2:** Remove any old `SMARTOFFER_DECISION_MODEL` override from the shell and `.env` or set it to `gemini-decision-2`. Other model IDs fail closed. Rebuild only the frontend while the other services are running. This keeps the catalog intact.
 
 ```bash
 docker compose -f docker-compose.local.yml -f docker-compose.conversation.yml up -d --build --no-deps frontend
@@ -45,9 +45,7 @@ First run:
 3. Starts Postgres, PostgREST, the private `catalog-mcp` service, the frontend and llama.cpp.
 4. Replaces the product catalog in the local demo database with the exported PIM rows.
 
-The importer also recognizes the competition ZIP extracted into the default Downloads folder on Windows. Default PIM source (override with `SMARTOFFER_PIM_SOURCE`):
-
-`…/UGotIT_konkurs/…/Dane_Testowe/baza - konkurs.xlsx`
+On macOS, Linux, and Windows, `scripts/export_local_pim.py` uses the Python 3 standard library automatically when `openpyxl` is not installed, and searches for `baza - konkurs.xlsx` (or `dane.xlsx`) in the repository root, `demo/`, `~/Downloads` (directly or inside extracted `Zadanie_Konkursowe_AB_Bechcicki/Dane_Testowe/baza - konkurs.xlsx`), and `~/Desktop`, or reuses an existing `demo/pim-catalog.csv`. You can also set `SMARTOFFER_PIM_SOURCE` in `.env` or your shell to any `.xlsx` or `.csv` catalog path.
 
 Stop:
 
